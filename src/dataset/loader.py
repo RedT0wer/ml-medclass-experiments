@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-from typing import Tuple
+from typing import Any, Dict, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -99,12 +99,23 @@ def load_dataset(
     return X, y, label_encoder
 
 
-def load_schema(dataset_path: str | Path) -> Optional[dict[str, Any]]:
+def load_schema(dataset_path: str | Path) -> Optional[Dict[str, Any]]:
     """Загружает JSON-схему данных, если файл .schema.json существует рядом с датасетом."""
-    path = Path(dataset_path).with_suffix(".schema.json")
-    if path.exists():
+    path = Path(dataset_path)
+    schema_path = path.with_suffix(".schema.json")
+    if not schema_path.exists():
+        parent_p = Path("..") / schema_path
+        if parent_p.exists():
+            schema_path = parent_p
+        else:
+            repo_root = Path(__file__).resolve().parents[2]
+            repo_p = repo_root / schema_path
+            if repo_p.exists():
+                schema_path = repo_p
+
+    if schema_path.exists():
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
+            return json.loads(schema_path.read_text(encoding="utf-8"))
         except Exception as e:
-            logger.warning("Не удалось загрузить схему из %s: %s", path, e)
+            logger.warning("Не удалось загрузить схему из %s: %s", schema_path, e)
     return None
