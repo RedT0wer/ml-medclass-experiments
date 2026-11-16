@@ -520,3 +520,7 @@ def save_dataset_from_df(
         sync_categories_with_data=sync_categories_with_data,
         **kwargs,
     )
+
+
+# Псевдоним для обратной совместимости с тестами
+save_dataset_from_dataframe = save_dataset_from_df

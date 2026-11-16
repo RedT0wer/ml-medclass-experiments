@@ -1,5 +1,6 @@
 """Модуль моделей проекта."""
 
+from .kan import KANClassifier
 from .registry import (
     MODELS_REGISTRY,
     ClassifierProtocol,
@@ -15,6 +16,7 @@ from .registry import (
 )
 
 __all__ = [
+    "KANClassifier",
     "MODELS_REGISTRY",
     "ClassifierProtocol",
     "ModelRegistration",

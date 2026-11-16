@@ -10,7 +10,9 @@ from sklearn.metrics import (
     accuracy_score,
     average_precision_score,
     balanced_accuracy_score,
+    cohen_kappa_score,
     f1_score,
+    matthews_corrcoef,
     precision_score,
     recall_score,
     roc_auc_score,
@@ -203,3 +205,26 @@ def metric_pr_auc(
     if y_bin.shape[1] == 1:
         y_bin = np.hstack([1 - y_bin, y_bin])
     return float(average_precision_score(y_bin, y_prob, average="macro"))
+
+
+@register_metric("mcc")
+@register_metric("matthews_corrcoef")
+def metric_mcc(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    y_prob: Optional[np.ndarray] = None,
+    **kwargs: Any,
+) -> float:
+    return float(matthews_corrcoef(y_true, y_pred))
+
+
+@register_metric("cohen_kappa")
+@register_metric("kappa")
+def metric_cohen_kappa(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    y_prob: Optional[np.ndarray] = None,
+    **kwargs: Any,
+) -> float:
+    return float(cohen_kappa_score(y_true, y_pred))
+

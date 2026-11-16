@@ -9,6 +9,7 @@ model_preprocessors:
   lightgbm: booster
   random_forest: booster
   logreg: scaled_onehot
+  kan: scaled_onehot
 
 # 2. Параметры препроцессоров по умолчанию
 preprocessors:

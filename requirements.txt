@@ -17,3 +17,6 @@ pytest>=8.0.0
 ipykernel>=6.29.0
 tabulate>=0.9.0
 pyarrow>=15.0.0
+torch>=2.2.0
+pykan>=0.2.8
+tqdm>=4.66.0

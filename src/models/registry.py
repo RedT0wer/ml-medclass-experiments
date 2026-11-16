@@ -219,3 +219,13 @@ try:
 
 except ImportError:
     logger.warning("Пакет catboost не установлен, модель 'catboost' недоступна.")
+
+
+try:
+    from .kan import KANClassifier
+
+    register_model(name="kan")(KANClassifier)
+
+except ImportError as e:
+    logger.warning("Не удалось импортировать KANClassifier: %s", e)
+
