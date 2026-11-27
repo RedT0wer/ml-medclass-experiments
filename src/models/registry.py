@@ -229,3 +229,12 @@ try:
 except ImportError as e:
     logger.warning("Не удалось импортировать KANClassifier: %s", e)
 
+
+try:
+    from .avo import AVOClassifier
+
+    register_model(name="avo")(AVOClassifier)
+
+except ImportError as e:
+    logger.warning("Не удалось импортировать AVOClassifier: %s", e)
+
