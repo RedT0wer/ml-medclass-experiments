@@ -22,7 +22,7 @@
   - Поддержка стратегий: `stratified_kfold`, `kfold`, `stratified_shuffle_split`, `shuffle_split`, `time_series_split`.
   - Выбор стратегии по названию с автоматическим fallback на `default` из конфигурации.
 - **Реестр моделей на Duck Typing (`src/models/`)**:
-  - Поддержка алгоритмов: CatBoost, LightGBM, XGBoost, Logistic Regression, Random Forest.
+  - Поддержка алгоритмов: CatBoost, LightGBM, XGBoost, Logistic Regression, Random Forest, KAN, AVO.
   - Легковесная регистрация через декоратор `@register_model`.
 - **Реестр метрик (`src/metrics/`)**:
   - Расчет стандартных и кастомных метрик: `roc_auc`, `pr_auc`, `accuracy`, `f1_macro`, `f1_micro`, `balanced_accuracy`, `precision`, `recall`.
@@ -33,7 +33,7 @@
   - Использование зарегистрированных валидаторов по названию или по умолчанию.
   - Сохранение результатов в формате JSON и обученного пайплайна в `.joblib`.
 - **Экспорт и автовалидация ONNX (`src/export/`)**:
-  - Конвертация моделей в ONNX (CatBoost Native ONNX, ONNXMLTools для LightGBM/XGBoost, Sklearn-ONNX для Scikit-Learn).
+  - Конвертация моделей в ONNX (CatBoost Native ONNX, ONNXMLTools для LightGBM/XGBoost, PyTorch ONNX для KAN, ONNX-граф для AVO, Sklearn-ONNX для Scikit-Learn).
   - Автоматическая проверка эквивалентности вероятностей в ONNX Runtime с контролем расхождения (`atol=1e-5`).
   - Утилита независимой проверки графа и бенчмаркинга задержки инференса (`verify-onnx`).
 - **Консольный интерфейс CLI (`cli.py`)**:

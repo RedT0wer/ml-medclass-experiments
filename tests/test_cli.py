@@ -150,13 +150,14 @@ def test_cli_benchmark_unknown_validator_raises(temp_dataset_csv: str) -> None:
         main(argv)
 
 
-def test_cli_train_and_verify(temp_dataset_csv: str) -> None:
+@pytest.mark.parametrize("model_name", ["logreg", "kan", "avo"])
+def test_cli_train_and_verify(model_name: str, temp_dataset_csv: str) -> None:
     with tempfile.TemporaryDirectory() as tmpdir:
         onnx_path = Path(tmpdir) / "pipeline.onnx"
         joblib_path = Path(tmpdir) / "pipeline.joblib"
         argv = [
             "train",
-            "--model", "logreg",
+            "--model", model_name,
             "--dataset", temp_dataset_csv,
             "--export-onnx", str(onnx_path),
             "--export-joblib", str(joblib_path),

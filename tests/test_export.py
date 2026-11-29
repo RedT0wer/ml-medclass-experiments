@@ -49,7 +49,7 @@ def test_joblib_export(train_and_test_data: tuple[pd.DataFrame, np.ndarray, pd.D
         np.testing.assert_allclose(pipe.predict_proba(X_test), loaded_pipe.predict_proba(X_test))
 
 
-@pytest.mark.parametrize("model_name", ["logreg", "random_forest", "lightgbm", "xgboost", "catboost"])
+@pytest.mark.parametrize("model_name", ["logreg", "random_forest", "lightgbm", "xgboost", "catboost", "kan", "avo"])
 def test_onnx_export_and_validation(
     model_name: str,
     train_and_test_data: tuple[pd.DataFrame, np.ndarray, pd.DataFrame, np.ndarray],
@@ -79,6 +79,84 @@ def test_onnx_export_and_validation(
 
         rep = verify_onnx_file(onnx_file, joblib_path=joblib_file)
         assert rep["status"] == "OK"
+
+
+def test_kan_onnx_multilayer_multiclass_and_reload() -> None:
+    np.random.seed(7)
+    X = pd.DataFrame({
+        "f1": np.random.randn(45).astype(np.float32),
+        "f2": np.random.randn(45).astype(np.float32),
+        "cat": np.random.choice(["x", "y", "z"], size=45),
+    })
+    y = np.random.choice([0, 1, 2], size=45)
+    X_train, X_test = X.iloc[:30], X.iloc[30:]
+
+    pipe = create_pipeline(
+        model="kan",
+        model_params={"layers": [5, 3], "k": 2, "epochs": 3, "random_state": 7},
+    )
+    pipe.fit(X_train, y[:30])
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        joblib_file = Path(tmpdir) / "kan_pipe.joblib"
+        onnx_file = Path(tmpdir) / "kan_pipe.onnx"
+        pipe.save(joblib_file)
+        loaded_pipe = Pipeline.load(joblib_file)
+
+        artifacts = export_and_validate(
+            pipeline=loaded_pipe,
+            test_batch=X_test,
+            onnx_path=onnx_file,
+            atol=1e-5,
+        )
+        assert validate_onnx(artifacts["onnx"], loaded_pipe, X_test.iloc[:1], atol=1e-5) is True
+
+
+def test_avo_onnx_edge_cases() -> None:
+    np.random.seed(11)
+    # 1. Тест с booster, константным признаком (dint=0), NaN, выходом за пределы (sll=0) и 3 классами
+    X_train = pd.DataFrame({
+        "const_num": np.ones(30, dtype=np.float32),
+        "var_num": np.linspace(0.0, 1.0, 30, dtype=np.float32),
+        "cat": np.random.choice(["A", "B", "C"], size=30),
+    })
+    y_train = np.tile([0, 1, 2], 10)
+
+    X_test = pd.DataFrame({
+        "const_num": [1.0, 2.0, np.nan],
+        "var_num": [0.5, 100.0, np.nan],
+        "cat": ["A", "D", "B"],
+    })
+
+    for prep in ("booster", "scaled_onehot"):
+        pipe = create_pipeline(model="avo", preprocessor=prep)
+        pipe.fit(X_train, y_train)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            onnx_file = Path(tmpdir) / f"avo_{prep}.onnx"
+            artifacts = export_and_validate(
+                pipeline=pipe,
+                test_batch=X_test,
+                onnx_path=onnx_file,
+                atol=1e-5,
+            )
+            assert validate_onnx(artifacts["onnx"], pipe, X_test.iloc[:1], atol=1e-5) is True
+
+    # 2. Тест с категориальным признаком внутри самого AVOClassifier (cat_specs_ не пуст)
+    pipe_cat = create_pipeline(
+        model="avo",
+        preprocessor="booster",
+        model_params={"feature_types": ["numeric", "numeric", "categorical"]},
+    )
+    pipe_cat.fit(X_train, y_train)
+    assert len(pipe_cat.model_.cat_specs_) == 1
+    with tempfile.TemporaryDirectory() as tmpdir:
+        onnx_file = Path(tmpdir) / "avo_cat_specs.onnx"
+        export_and_validate(
+            pipeline=pipe_cat,
+            test_batch=X_test,
+            onnx_path=onnx_file,
+            atol=1e-5,
+        )
 
 
 def test_export_rejects_non_pipeline() -> None:
