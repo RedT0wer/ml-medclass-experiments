@@ -15,7 +15,7 @@ from sklearn.metrics import (
     matthews_corrcoef,
     precision_score,
     recall_score,
-    roc_auc_score,
+    roc_auc_score, log_loss,
 )
 from sklearn.preprocessing import label_binarize
 
@@ -208,17 +208,16 @@ def metric_pr_auc(
 
 
 @register_metric("mcc")
-@register_metric("matthews_corrcoef")
 def metric_mcc(
     y_true: np.ndarray,
     y_pred: np.ndarray,
     y_prob: Optional[np.ndarray] = None,
     **kwargs: Any,
 ) -> float:
+    """matthews_corrcoef"""
     return float(matthews_corrcoef(y_true, y_pred))
 
 
-@register_metric("cohen_kappa")
 @register_metric("kappa")
 def metric_cohen_kappa(
     y_true: np.ndarray,
@@ -226,5 +225,14 @@ def metric_cohen_kappa(
     y_prob: Optional[np.ndarray] = None,
     **kwargs: Any,
 ) -> float:
+    """cohen kappa"""
     return float(cohen_kappa_score(y_true, y_pred))
 
+@register_metric("log_loss")
+def metric_cohen_kappa(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    y_prob: Optional[np.ndarray] = None,
+    **kwargs: Any,
+) -> float:
+    return float(log_loss(y_true, y_prob))
