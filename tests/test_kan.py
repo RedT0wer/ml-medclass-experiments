@@ -66,9 +66,7 @@ def test_kan_in_pipeline(synthetic_binary_data: tuple[np.ndarray, np.ndarray]) -
     df = pd.DataFrame(X_arr, columns=[f"col_{i}" for i in range(X_arr.shape[1])])
 
     pipe = create_pipeline(model="kan", preprocessor="scaled_onehot", model_params={"epochs": 2})
-    pipe.fit(df, y)
-
-    metrics = pipe.evaluate(df, y, metrics=["accuracy", "mcc", "cohen_kappa"])
-    assert "accuracy" in metrics
-    assert "mcc" in metrics
-    assert "cohen_kappa" in metrics
+    metrics = pipe.evaluate_cv(df, y, validator=3, metrics=["accuracy", "mcc", "kappa"])
+    assert "val_accuracy_mean" in metrics
+    assert "val_mcc_mean" in metrics
+    assert "val_kappa_mean" in metrics

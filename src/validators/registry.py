@@ -172,51 +172,8 @@ def get_validator_params(
 get_default_params = get_validator_params
 
 
-class TrainTestSplitter:
-    """Обертка для однократного разбиения выборки на train и test."""
-
-    def __init__(
-        self,
-        test_size: float = 0.2,
-        shuffle: bool = True,
-        random_state: int = 42,
-    ) -> None:
-        self.test_size = test_size
-        self.shuffle = shuffle
-        self.random_state = random_state
-
-    def split(
-        self,
-        X: Any,
-        y: Optional[Any] = None,
-        groups: Optional[Any] = None,
-    ) -> Iterator[Tuple[np.ndarray, np.ndarray]]:
-        if y is not None:
-            splitter = StratifiedShuffleSplit(
-                n_splits=1,
-                test_size=self.test_size,
-                random_state=self.random_state,
-            )
-            yield from splitter.split(X, y)
-        else:
-            splitter = ShuffleSplit(
-                n_splits=1,
-                test_size=self.test_size,
-                random_state=self.random_state,
-            )
-            yield from splitter.split(X)
-
-    def get_n_splits(
-        self,
-        X: Optional[Any] = None,
-        y: Optional[Any] = None,
-        groups: Optional[Any] = None,
-    ) -> int:
-        return 1
-
-
 def get_validator(
-    name: Optional[Union[str, Any]] = None,
+    name: Optional[Union[int, str, Any]] = None,
     config_path: Optional[Union[str, Path]] = None,
     **kwargs: Any,
 ) -> Any:
@@ -224,7 +181,7 @@ def get_validator(
     Создает и возвращает экземпляр валидатора.
 
     Args:
-        name: Имя валидатора (если не указано, берется default из validators.yaml).
+        name: Имя валидатора, число фолдов или готовый сплиттер (если None/пусто, берется default из validators.yaml).
         config_path: Путь к YAML-конфигу параметров.
         **kwargs: Дополнительные параметры, переопределяющие дефолтные.
 
@@ -233,14 +190,24 @@ def get_validator(
 
     Raises:
         KeyError: Если валидатор с указанным именем не зарегистрирован или если default не определен.
+        ValueError: Если передан неподдерживаемый тип валидатора.
     """
     if name is not None and hasattr(name, "split") and not isinstance(name, str):
         return name
 
-    if name is None or (isinstance(name, str) and not name.strip()):
+    if isinstance(name, bool):
+        raise ValueError(f"Неподдерживаемый тип валидатора: {type(name)}")
+
+    if isinstance(name, int):
+        return get_validator(None, config_path=config_path, n_splits=name, **kwargs)
+
+    if name is not None and not isinstance(name, str):
+        raise ValueError(f"Неподдерживаемый тип валидатора: {type(name)}")
+
+    if name is None or not name.strip():
         name = get_default_validator_name(config_path)
 
-    val_name = str(name).lower().strip()
+    val_name = name.lower().strip()
     reg = get_validator_registration(val_name)
     params = get_validator_params(val_name, config_path=config_path)
     params.update(kwargs)
@@ -264,4 +231,3 @@ register_validator(name="kfold")(KFold)
 register_validator(name="stratified_shuffle_split")(StratifiedShuffleSplit)
 register_validator(name="shuffle_split")(ShuffleSplit)
 register_validator(name="time_series_split")(TimeSeriesSplit)
-register_validator(name="train_test_split")(TrainTestSplitter)

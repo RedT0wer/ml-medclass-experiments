@@ -5,15 +5,16 @@ from __future__ import annotations
 import copy
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Union
+from typing import Any, Dict, Optional, Sequence, Union
 
 import joblib
 import numpy as np
 import pandas as pd
-from sklearn.base import BaseEstimator, ClassifierMixin, clone
+from sklearn.base import BaseEstimator, ClassifierMixin
+from sklearn.model_selection import cross_validate
 from sklearn.utils.validation import check_is_fitted
 
-from src.metrics.registry import calculate_metrics, list_metrics
+from src.metrics.registry import calculate_metrics, get_metric, list_metrics
 from src.models.registry import ClassifierProtocol, get_model
 from src.preprocessors.base import BasePreprocessor
 from src.preprocessors.registry import (
@@ -21,6 +22,7 @@ from src.preprocessors.registry import (
     get_default_preprocessor_for_model,
     get_preprocessor,
 )
+from src.validators.registry import get_validator
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +34,6 @@ class Pipeline(BaseEstimator, ClassifierMixin):
     Обеспечивает полный жизненный цикл:
       - fit(): раздельная настройка препроцессора и модели без утечки данных;
       - predict() / predict_proba(): сквозной инференс на сырых данных;
-      - evaluate(): расчет метрик качества на выборке;
       - evaluate_cv(): кросс-валидация полного пайплайна;
       - save() / load(): сериализация и десериализация артефактов в Joblib;
     """
@@ -167,84 +168,60 @@ class Pipeline(BaseEstimator, ClassifierMixin):
         y_pred = self.predict(X)
         return float(np.mean(y_arr == y_pred))
 
-    def evaluate(
-        self,
-        X: Union[pd.DataFrame, np.ndarray],
-        y: Union[pd.Series, np.ndarray, Sequence[Any]],
-        metrics: Optional[Sequence[str]] = None,
-    ) -> Dict[str, float]:
-        """
-        Оценивает качество работы пайплайна на выборке (X, y) по набору метрик.
-        """
-        check_is_fitted(self, ["preprocessor_", "model_"])
-        y_arr = np.asarray(y)
-        y_pred = self.predict(X)
-        y_prob = self.predict_proba(X) if hasattr(self.model_, "predict_proba") else None
-
-        return calculate_metrics(
-            y_true=y_arr,
-            y_pred=y_pred,
-            y_prob=y_prob,
-            metric_names=metrics,
-        )
-
     def evaluate_cv(
         self,
         X: Union[pd.DataFrame, np.ndarray],
         y: Union[pd.Series, np.ndarray, Sequence[Any]],
-        cv: Optional[Union[int, str, Any]] = None,
-        validator: Optional[Union[str, Any]] = None,
+        validator: Optional[Union[int, str, Any]] = None,
         metrics: Optional[Sequence[str]] = None,
-        random_state: int = 42,
+        random_state: Optional[int] = 42,
         validators_config_path: Optional[Union[str, Path]] = None,
-    ):
+    ) -> Dict[str, Any]:
         """
-        Выполняет кросс-валидацию полного пайплайна без утечки данных.
+        Выполняет кросс-валидацию полного пайплайна без утечки данных
+        через sklearn.model_selection.cross_validate.
         Возвращает средние значения и стандартные отклонения метрик по фолдам.
         """
         y_arr = np.asarray(y)
         requested_metrics = [m.lower().strip() for m in metrics] if metrics else list_metrics()
+        for m in requested_metrics:
+            get_metric(m)
 
-        val_target = validator if validator is not None else cv
-        if val_target is None:
-            from src.validators.registry import get_validator
-            cv_splitter = get_validator(None, config_path=validators_config_path)
-        elif isinstance(val_target, str):
-            from src.validators.registry import get_validator
-            cv_splitter = get_validator(val_target, config_path=validators_config_path)
-        elif hasattr(val_target, "split"):
-            cv_splitter = val_target
-        elif isinstance(val_target, int):
-            from src.validators.registry import get_validator
-            cv_splitter = get_validator(None, config_path=validators_config_path, n_splits=val_target)
-        else:
-            raise ValueError(f"Неподдерживаемый тип cv / validator: {type(val_target)}")
+        val_kwargs: Dict[str, Any] = {"random_state": random_state} if random_state is not None else {}
+        cv_splitter = get_validator(validator, config_path=validators_config_path, **val_kwargs)
 
-        tr_scores: Dict[str, List[float]] = {m: [] for m in requested_metrics}
-        va_scores: Dict[str, List[float]] = {m: [] for m in requested_metrics}
-        for train_idx, val_idx in cv_splitter.split(X, y_arr):
-            if isinstance(X, pd.DataFrame):
-                X_train_fold, X_val_fold = X.iloc[train_idx], X.iloc[val_idx]
-            else:
-                X_train_fold, X_val_fold = X[train_idx], X[val_idx]
-            y_train_fold, y_val_fold = y_arr[train_idx], y_arr[val_idx]
+        def _cv_scorer(estimator: Pipeline, X_fold: Any, y_fold: Any) -> Dict[str, float]:
+            y_pred = estimator.predict(X_fold)
+            y_prob = (
+                estimator.predict_proba(X_fold)
+                if hasattr(estimator.model_, "predict_proba")
+                else None
+            )
+            return calculate_metrics(
+                y_true=y_fold,
+                y_pred=y_pred,
+                y_prob=y_prob,
+                metric_names=requested_metrics,
+            )
 
-            pipe: Pipeline = clone(self)
-            pipe.fit(X_train_fold, y_train_fold)
-
-            tr_m = pipe.evaluate(X_train_fold, y_train_fold, metrics=requested_metrics)
-            va_m = pipe.evaluate(X_val_fold, y_val_fold, metrics=requested_metrics)
-
-            for k_m in requested_metrics:
-                tr_scores[k_m].append(tr_m[k_m])
-                va_scores[k_m].append(va_m[k_m])
+        cv_results = cross_validate(
+            estimator=self,
+            X=X,
+            y=y_arr,
+            cv=cv_splitter,
+            scoring=_cv_scorer,
+            return_train_score=True,
+            error_score="raise",
+        )
 
         summary: Dict[str, Any] = {}
         for m in requested_metrics:
-            summary[f"val_{m}_mean"] = float(np.mean(va_scores[m]))
-            summary[f"val_{m}_std"] = float(np.std(va_scores[m]))
-            summary[f"tr_{m}_mean"] = float(np.mean(tr_scores[m]))
-            summary[f"tr_{m}_std"] = float(np.std(tr_scores[m]))
+            val_scores = cv_results[f"test_{m}"]
+            tr_scores = cv_results[f"train_{m}"]
+            summary[f"val_{m}_mean"] = float(np.mean(val_scores))
+            summary[f"val_{m}_std"] = float(np.std(val_scores))
+            summary[f"tr_{m}_mean"] = float(np.mean(tr_scores))
+            summary[f"tr_{m}_std"] = float(np.std(tr_scores))
 
         return summary
 

@@ -12,7 +12,6 @@ from typing import Any, Dict, List, Optional, Sequence
 import numpy as np
 import pandas as pd
 import yaml
-from sklearn.model_selection import train_test_split
 from tabulate import tabulate
 
 from src.dataset.dataset_builder import DatasetBuilder
@@ -179,10 +178,11 @@ def setup_cli_parser() -> argparse.ArgumentParser:
         help="Путь к YAML/JSON файлу параметров моделей (по умолчанию: configs/models.yaml)",
     )
     train_parser.add_argument(
-        "--test-size",
-        type=float,
-        default=0.2,
-        help="Доля тестовой выборки для валидации",
+        "--validator",
+        dest="validator",
+        type=str,
+        default=None,
+        help="Имя зарегистрированного валидатора из configs/validators.yaml (по умолчанию берется default из configs/validators.yaml)",
     )
     train_parser.add_argument(
         "--random-state",
@@ -470,14 +470,6 @@ def handle_train(args: argparse.Namespace) -> None:
         else:
             logger.warning("Файл параметров моделей не найден: %s", model_params_arg)
 
-    X_train, X_test, y_train, y_test = train_test_split(
-        X,
-        y_arr,
-        test_size=args.test_size,
-        random_state=args.random_state,
-        stratify=y_arr,
-    )
-
     pipeline = create_pipeline(
         model=args.model,
         preprocessor=args.preprocessor,
@@ -486,16 +478,21 @@ def handle_train(args: argparse.Namespace) -> None:
         schema=schema,
     )
 
+    cv_res = pipeline.evaluate_cv(
+        X=X,
+        y=y_arr,
+        validator=getattr(args, "validator", None),
+        random_state=args.random_state,
+    )
+
     t_train_start = time.perf_counter()
-    pipeline.fit(X_train, y_train)
+    pipeline.fit(X, y_arr)
     t_train = time.perf_counter() - t_train_start
 
-    eval_metrics = pipeline.evaluate(X_test, y_test)
-    cv_res = pipeline.evaluate_cv(X=X, y=y)
-    print("\nРезультаты:")
+    print(f"\nРезультаты кросс-валидации (финальное обучение на {len(X)} объектах: {t_train:.2f}s):")
 
     val_metrics_table = []
-    for m in list(eval_metrics.keys()):
+    for m in list_metrics():
         val_mean = cv_res[f"val_{m}_mean"]
         val_std = cv_res[f"val_{m}_std"]
         tr_mean = cv_res[f"tr_{m}_mean"]
@@ -505,7 +502,6 @@ def handle_train(args: argparse.Namespace) -> None:
             "Метрика": m,
             "train (mean ± std)": f"{tr_mean:.4f} ± {tr_std:.4f}",
             "val   (mean ± std)": f"{val_mean:.4f} ± {val_std:.4f}",
-            "test": f"{eval_metrics[m]}",
         })
     print(_format_table(val_metrics_table))
 
@@ -515,8 +511,8 @@ def handle_train(args: argparse.Namespace) -> None:
     logger.info("Экспорт Pipeline в Joblib и ONNX...")
     artifacts = export_and_validate(
         pipeline=pipeline,
-        test_batch=X_test,
-        onnx_path=None,
+        test_batch=X,
+        onnx_path=onnx_target,
         joblib_path=joblib_target,
         atol=1e-5,
     )
@@ -524,7 +520,7 @@ def handle_train(args: argparse.Namespace) -> None:
     total_time = time.perf_counter() - t0
     print(f"\n[OK] Экспорт завершен ({total_time:.2f}s):")
     print(f"  Joblib: {artifacts['joblib']}")
-    #print(f"  ONNX:   {artifacts['onnx']} [ONNX Runtime: OK]\n")
+    print(f"  ONNX:   {artifacts['onnx']} [ONNX Runtime: OK]\n")
 
 
 def handle_benchmark(args: argparse.Namespace) -> None:
@@ -575,8 +571,10 @@ def handle_benchmark(args: argparse.Namespace) -> None:
             "Препроцессор": prep_name,
         }
         for m in requested_metrics:
-            row[f"{m} (mean±std)"] = cv_res[m]["formatted"]
-            row[f"_{m}_mean"] = cv_res[m]["mean"]
+            val_mean = cv_res[f"val_{m}_mean"]
+            val_std = cv_res[f"val_{m}_std"]
+            row[f"{m} (mean±std)"] = f"{val_mean:.4f} ± {val_std:.4f}"
+            row[f"_{m}_mean"] = val_mean
 
         row["Время (с)"] = f"{t_model:.2f}s"
         leaderboard_rows.append(row)

@@ -193,7 +193,7 @@ def test_builder_save_dataset_df_override() -> None:
 
 
 def test_pipeline_integration_with_new_dataset(sample_df: pd.DataFrame) -> None:
-    """Сквозной тест: сохранение нового датасета из df -> load_dataset -> create_pipeline -> fit -> evaluate."""
+    """Сквозной тест: сохранение нового датасета из df -> load_dataset -> create_pipeline -> evaluate_cv."""
     df = sample_df.copy()
     # Добавили признак
     df["CustomNumeric"] = [1.0, 2.0, 3.0, 4.0, 1.5, 2.5, 3.5, 4.5] * 4
@@ -211,16 +211,14 @@ def test_pipeline_integration_with_new_dataset(sample_df: pd.DataFrame) -> None:
         assert len(X) == len(df)
         assert "старше 60 лет" not in schema["features"]["Age"]["categories"]
 
-        # Обучение Pipeline (LogReg с OneHot)
+        # Кросс-валидация Pipeline (LogReg с OneHot)
         pipe_logreg = create_pipeline(model="logreg", schema=schema)
-        pipe_logreg.fit(X, y)
-        eval_logreg = pipe_logreg.evaluate(X, y)
-        assert "accuracy" in eval_logreg
-        assert eval_logreg["accuracy"] >= 0.0
+        eval_logreg = pipe_logreg.evaluate_cv(X, y, validator=3)
+        assert "val_accuracy_mean" in eval_logreg
+        assert eval_logreg["val_accuracy_mean"] >= 0.0
 
-        # Обучение Pipeline (CatBoost с BoosterPreprocessor)
+        # Кросс-валидация Pipeline (CatBoost с BoosterPreprocessor)
         pipe_cb = create_pipeline(model="catboost", schema=schema)
-        pipe_cb.fit(X, y)
-        eval_cb = pipe_cb.evaluate(X, y)
-        assert "accuracy" in eval_cb
-        assert eval_cb["accuracy"] >= 0.0
+        eval_cb = pipe_cb.evaluate_cv(X, y, validator=3)
+        assert "val_accuracy_mean" in eval_cb
+        assert eval_cb["val_accuracy_mean"] >= 0.0

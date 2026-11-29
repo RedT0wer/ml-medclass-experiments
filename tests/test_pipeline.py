@@ -54,27 +54,41 @@ def test_pipeline_auto_preprocessor(synthetic_data: tuple[pd.DataFrame, np.ndarr
     assert len(preds) == 5
 
 
-def test_pipeline_evaluate(synthetic_data: tuple[pd.DataFrame, np.ndarray]) -> None:
+def test_pipeline_has_no_evaluate_method(synthetic_data: tuple[pd.DataFrame, np.ndarray]) -> None:
     X, y = synthetic_data
     pipe = create_pipeline(model="random_forest")
-    pipe.fit(X, y)
-
-    metrics = pipe.evaluate(X, y, metrics=["accuracy", "roc_auc", "f1_macro"])
-    assert "accuracy" in metrics
-    assert "roc_auc" in metrics
-    assert "f1_macro" in metrics
-    assert 0.0 <= metrics["accuracy"] <= 1.0
+    assert not hasattr(pipe, "evaluate")
 
 
 def test_pipeline_evaluate_cv(synthetic_data: tuple[pd.DataFrame, np.ndarray]) -> None:
     X, y = synthetic_data
     pipe = create_pipeline(model="logreg")
-    cv_res = pipe.evaluate_cv(X, y, cv=3, metrics=["accuracy", "f1_macro"])
+    cv_res = pipe.evaluate_cv(X, y, validator=3, metrics=["accuracy", "f1_macro"], random_state=42)
 
-    assert "accuracy" in cv_res
-    assert "mean" in cv_res["accuracy"]
-    assert "std" in cv_res["accuracy"]
-    assert len(cv_res["accuracy"]["values"]) == 3
+    for prefix in ("val", "tr"):
+        for metric in ("accuracy", "f1_macro"):
+            assert f"{prefix}_{metric}_mean" in cv_res
+            assert f"{prefix}_{metric}_std" in cv_res
+            assert 0.0 <= cv_res[f"{prefix}_{metric}_mean"] <= 1.0
+            assert cv_res[f"{prefix}_{metric}_std"] >= 0.0
+
+
+def test_pipeline_evaluate_cv_random_state_and_validator(synthetic_data: tuple[pd.DataFrame, np.ndarray]) -> None:
+    X, y = synthetic_data
+    pipe = create_pipeline(model="logreg")
+
+    res_a = pipe.evaluate_cv(X, y, validator="stratified_kfold", metrics=["accuracy", "roc_auc"], random_state=42)
+    res_b = pipe.evaluate_cv(X, y, validator="stratified_kfold", metrics=["accuracy", "roc_auc"], random_state=42)
+    res_c = pipe.evaluate_cv(X, y, validator="stratified_kfold", metrics=["accuracy", "roc_auc"], random_state=123)
+
+    assert res_a == res_b
+    assert res_a["val_roc_auc_mean"] != res_c["val_roc_auc_mean"]
+
+    with pytest.raises(TypeError):
+        pipe.evaluate_cv(X, y, cv=3)  # type: ignore[call-arg]
+
+    with pytest.raises(KeyError):
+        pipe.evaluate_cv(X, y, validator=3, metrics=["non_existent_metric"])
 
 
 def test_pipeline_save_and_load(synthetic_data: tuple[pd.DataFrame, np.ndarray]) -> None:

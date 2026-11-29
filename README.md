@@ -19,7 +19,7 @@
   - Автоматическая поддержка JSON-схемы данных (`dataset.schema.json`): извлечение категориальных, порядковых признаков и явных порядков категорий.
 - **Реестр валидаторов (`src/validators/`)**:
   - Единый источник конфигурации — `configs/validators.yaml`.
-  - Поддержка стратегий: `stratified_kfold`, `kfold`, `stratified_shuffle_split`, `shuffle_split`, `time_series_split`, `train_test_split`.
+  - Поддержка стратегий: `stratified_kfold`, `kfold`, `stratified_shuffle_split`, `shuffle_split`, `time_series_split`.
   - Выбор стратегии по названию с автоматическим fallback на `default` из конфигурации.
 - **Реестр моделей на Duck Typing (`src/models/`)**:
   - Поддержка алгоритмов: CatBoost, LightGBM, XGBoost, Logistic Regression, Random Forest.
@@ -188,7 +188,7 @@ python cli.py prep-data \
 ```
 
 ### 3. Обучение и экспорт Pipeline (`train`)
-Обучает полный пайплайн (препроцессор + классификатор), вычисляет метрики на валидационной выборке, экспортирует артефакты в Joblib и ONNX, и автоматически валидирует идентичность предсказаний в ONNX Runtime:
+Обучает полный пайплайн (препроцессор + классификатор), вычисляет метрики на кросс-валидации, экспортирует артефакты в Joblib и ONNX, и автоматически валидирует идентичность предсказаний в ONNX Runtime:
 ```bash
 # Обучение модели по умолчанию (CatBoost):
 python cli.py train
@@ -278,7 +278,7 @@ cv_results = pipe.evaluate_cv(
     validator="stratified_kfold",
     metrics=["roc_auc", "f1_macro", "accuracy"]
 )
-print("F1-Macro:", cv_results["f1_macro"]["formatted"])
+print("F1-Macro (val):", cv_results["val_f1_macro_mean"])
 ```
 
 ### 3. Подбор гиперпараметров в коде

@@ -28,7 +28,7 @@ def test_list_validators() -> None:
     assert "kfold" in validators
     assert "stratified_shuffle_split" in validators
     assert "shuffle_split" in validators
-    assert "train_test_split" in validators
+    assert "train_test_split" not in validators
 
 
 def test_get_validator_by_name() -> None:
