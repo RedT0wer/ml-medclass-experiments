@@ -500,13 +500,11 @@ def handle_train(args: argparse.Namespace) -> None:
         val_std = cv_res[f"val_{m}_std"]
         tr_mean = cv_res[f"tr_{m}_mean"]
         tr_std = cv_res[f"tr_{m}_std"]
-        gap = abs(tr_mean - val_mean)
 
         val_metrics_table.append({
             "Метрика": m,
             "train (mean ± std)": f"{tr_mean:.4f} ± {tr_std:.4f}",
             "val   (mean ± std)": f"{val_mean:.4f} ± {val_std:.4f}",
-            "gap (train−val)": f"{gap:+.4f}",
             "test": f"{eval_metrics[m]}",
         })
     print(_format_table(val_metrics_table))
