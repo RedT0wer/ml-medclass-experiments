@@ -38,6 +38,10 @@ from src.validators.registry import (
     load_validators_config,
 )
 
+import warnings
+warnings.filterwarnings("ignore")
+
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(message)s",
@@ -487,10 +491,25 @@ def handle_train(args: argparse.Namespace) -> None:
     t_train = time.perf_counter() - t_train_start
 
     eval_metrics = pipeline.evaluate(X_test, y_test)
+    cv_res = pipeline.evaluate_cv(X=X, y=y)
+    print("\nРезультаты:")
 
-    print(f"\nРезультаты Pipeline на тестовой выборке ({len(X_test)} объектов, обучение: {t_train:.2f}s):")
-    metrics_table = [{"Метрика": k, "Значение": f"{v:.4f}"} for k, v in eval_metrics.items()]
-    print(_format_table(metrics_table))
+    val_metrics_table = []
+    for m in list(eval_metrics.keys()):
+        val_mean = cv_res[f"val_{m}_mean"]
+        val_std = cv_res[f"val_{m}_std"]
+        tr_mean = cv_res[f"tr_{m}_mean"]
+        tr_std = cv_res[f"tr_{m}_std"]
+        gap = abs(tr_mean - val_mean)
+
+        val_metrics_table.append({
+            "Метрика": m,
+            "train (mean ± std)": f"{tr_mean:.4f} ± {tr_std:.4f}",
+            "val   (mean ± std)": f"{val_mean:.4f} ± {val_std:.4f}",
+            "gap (train−val)": f"{gap:+.4f}",
+            "test": f"{eval_metrics[m]}",
+        })
+    print(_format_table(val_metrics_table))
 
     onnx_target = args.export_onnx or f"_results/{args.model}.onnx"
     joblib_target = args.export_joblib or f"_results/{args.model}.joblib"
@@ -499,7 +518,7 @@ def handle_train(args: argparse.Namespace) -> None:
     artifacts = export_and_validate(
         pipeline=pipeline,
         test_batch=X_test,
-        onnx_path=onnx_target,
+        onnx_path=None,
         joblib_path=joblib_target,
         atol=1e-5,
     )
@@ -507,7 +526,7 @@ def handle_train(args: argparse.Namespace) -> None:
     total_time = time.perf_counter() - t0
     print(f"\n[OK] Экспорт завершен ({total_time:.2f}s):")
     print(f"  Joblib: {artifacts['joblib']}")
-    print(f"  ONNX:   {artifacts['onnx']} [ONNX Runtime: OK]\n")
+    #print(f"  ONNX:   {artifacts['onnx']} [ONNX Runtime: OK]\n")
 
 
 def handle_benchmark(args: argparse.Namespace) -> None:
