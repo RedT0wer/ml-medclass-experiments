@@ -28,7 +28,7 @@ from sklearn.model_selection import (
     ShuffleSplit,
     StratifiedKFold,
     StratifiedShuffleSplit,
-    TimeSeriesSplit,
+    TimeSeriesSplit, RepeatedStratifiedKFold,
 )
 
 logger = logging.getLogger(__name__)
@@ -229,5 +229,6 @@ def get_validator(
 register_validator(name="stratified_kfold")(StratifiedKFold)
 register_validator(name="kfold")(KFold)
 register_validator(name="stratified_shuffle_split")(StratifiedShuffleSplit)
+register_validator(name="repeated_stratified_split")(RepeatedStratifiedKFold)
 register_validator(name="shuffle_split")(ShuffleSplit)
 register_validator(name="time_series_split")(TimeSeriesSplit)

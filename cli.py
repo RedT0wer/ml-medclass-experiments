@@ -481,7 +481,7 @@ def handle_train(args: argparse.Namespace) -> None:
     cv_res = pipeline.evaluate_cv(
         X=X,
         y=y_arr,
-        validator=getattr(args, "validator", None),
+        validator=args.validator,
         random_state=args.random_state,
     )
 
