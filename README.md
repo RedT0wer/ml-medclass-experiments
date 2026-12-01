@@ -237,7 +237,7 @@ python cli.py verify-onnx --onnx _results/catboost.onnx
 ### 1. Создание и обучение Pipeline
 
 ```python
-from src.dataset.loader import load_dataset, load_schema
+from app.domain.dataset import load_dataset, load_schema
 from app.domain.pipeline import create_pipeline
 
 # Загрузка данных и схемы
@@ -270,7 +270,7 @@ print("F1-Macro (val):", cv_results["val_f1_macro_mean"])
 
 ### 3. Подбор гиперпараметров в коде
 ```python
-from src.tuning.tuner import tune_model
+from app.domain.tuning import tune_model
 
 result = tune_model(
     model="catboost",
@@ -292,7 +292,7 @@ print("Лучшие параметры:", result.best_params)
 Модели поддерживают Scikit-Learn duck typing (`fit`, `predict`, `predict_proba`) и регистрируются декоратором `@register_model`:
 ```python
 from sklearn.neighbors import KNeighborsClassifier
-from src.models.registry import register_model
+from app.domain.models import register_model
 
 @register_model(name="knn")
 class RegisteredKNN(KNeighborsClassifier):
@@ -308,8 +308,8 @@ knn:
 ### Регистрация нового препроцессора
 Препроцессоры наследуются от `BasePreprocessor` и регистрируются через `@register_preprocessor`:
 ```python
-from src.preprocessors.base import BasePreprocessor
-from src.preprocessors.registry import register_preprocessor
+from app.domain.preprocessors import BasePreprocessor
+from app.domain.preprocessors import register_preprocessor
 
 @register_preprocessor("custom_prep")
 class CustomPreprocessor(BasePreprocessor):
@@ -330,7 +330,7 @@ preprocessors:
 Валидаторы реализуют протокол со Scikit-Learn `split(X, y)` API и регистрируются декоратором `@register_validator`:
 ```python
 from sklearn.model_selection import RepeatedStratifiedKFold
-from src.validators.registry import register_validator
+from app.domain.validators import register_validator
 
 @register_validator(name="repeated_stratified_kfold")
 class RegisteredRepeatedSKF(RepeatedStratifiedKFold):
@@ -348,7 +348,7 @@ repeated_stratified_kfold:
 ### Регистрация новой метрики
 ```python
 import numpy as np
-from src.metrics.registry import register_metric
+from app.domain.metrics import register_metric
 
 @register_metric("error_rate")
 def compute_error_rate(y_true: np.ndarray, y_pred: np.ndarray, y_prob: np.ndarray | None = None) -> float:
