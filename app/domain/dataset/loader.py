@@ -34,7 +34,7 @@ def load_dataset(
     path = Path(dataset_path)
     if not path.exists():
         # Проверяем относительно корня репозитория или родительской папки
-        parent_p = Path("..") / path
+        parent_p = Path("../../../src") / path
         if parent_p.exists():
             path = parent_p
         else:
@@ -104,7 +104,7 @@ def load_schema(dataset_path: str | Path) -> Optional[Dict[str, Any]]:
     path = Path(dataset_path)
     schema_path = path.with_suffix(".schema.json")
     if not schema_path.exists():
-        parent_p = Path("..") / schema_path
+        parent_p = Path("../../../src") / schema_path
         if parent_p.exists():
             schema_path = parent_p
         else:

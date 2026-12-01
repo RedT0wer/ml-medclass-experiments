@@ -17,7 +17,7 @@ from src.export.exporter import (
     validate_onnx,
     verify_onnx_file,
 )
-from src.pipeline.pipeline import Pipeline, create_pipeline
+from app.domain.pipeline import Pipeline, create_pipeline
 
 
 @pytest.fixture

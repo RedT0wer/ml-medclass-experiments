@@ -118,7 +118,7 @@ def test_onehot_scaling_toggle(sample_df: pd.DataFrame) -> None:
 
 
 def test_pipeline_with_schema_integration(sample_df: pd.DataFrame) -> None:
-    from src.pipeline.pipeline import create_pipeline
+    from app.domain.pipeline import create_pipeline
 
     schema = {
         "features": {

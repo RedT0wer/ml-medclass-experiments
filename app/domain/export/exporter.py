@@ -16,9 +16,9 @@ import pandas as pd
 import skl2onnx
 from sklearn.utils.validation import check_is_fitted
 
-from src.models.avo import AVOClassifier
-from src.models.kan import KANClassifier
-from src.pipeline.pipeline import Pipeline
+from app.domain.models.avo import AVOClassifier
+from app.domain.models.kan import KANClassifier
+from app.domain.pipeline import Pipeline
 
 logger = logging.getLogger(__name__)
 

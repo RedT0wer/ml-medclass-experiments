@@ -11,7 +11,7 @@ import pytest
 
 from src.models.kan import KANClassifier
 from src.models.registry import get_model, list_models
-from src.pipeline.pipeline import create_pipeline
+from app.domain.pipeline import create_pipeline
 
 
 @pytest.fixture

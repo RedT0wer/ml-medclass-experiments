@@ -10,7 +10,7 @@ import pandas as pd
 from sklearn.preprocessing import OrdinalEncoder
 from sklearn.utils.validation import check_is_fitted
 
-from src.preprocessors.base import BasePreprocessor
+from .base import BasePreprocessor
 
 logger = logging.getLogger(__name__)
 

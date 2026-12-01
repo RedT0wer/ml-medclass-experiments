@@ -54,24 +54,10 @@
 │   ├── raw/                       # Исходные файлы (algorithm.txt, features.csv, value_features.csv)
 │   └── processed/                 # Сформированные датасеты (dataset.parquet, dataset.csv, dataset.schema.json)
 ├── _results/                      # Выходные артефакты (leaderboard.csv, best_params_*.json, .onnx, .joblib)
-├── src/                           # Библиотека модулей фреймворка
-│   ├── dataset/                   # Загрузка данных и генерация схемы (loader.py, dataset_builder.py)
-│   ├── export/                    # Экспорт моделей в ONNX/Joblib и верификация (exporter.py)
-│   ├── metrics/                   # Реестр метрик качества классификации (registry.py)
-│   ├── models/                    # Реестр классификаторов (registry.py)
-│   ├── pipeline/                  # Базовый класс Pipeline и фабрика create_pipeline (pipeline.py)
-│   ├── preprocessors/             # Препроцессоры признаков и их реестр (base.py, booster.py, onehot.py, registry.py)
-│   ├── tuning/                    # Модуль подбора гиперпараметров (tuner.py)
-│   └── validators/                # Реестр и фабрика валидаторов (registry.py)
+├── app/                            
+│   ├── domain/                    # Ядро предметной области
+│   └── service/                   # Прикладной слой
 ├── tests/                         # Автоматические тесты (pytest)
-│   ├── test_cli.py                # Тесты консольного интерфейса
-│   ├── test_export.py             # Тесты экспорта и валидации ONNX
-│   ├── test_metrics.py            # Тесты реестра метрик
-│   ├── test_model_registry.py     # Тесты реестра моделей
-│   ├── test_pipeline.py           # Тесты функциональности Pipeline
-│   ├── test_preprocessors.py      # Тесты препроцессоров и работы со схемой
-│   ├── test_tuner.py              # Тесты подбора гиперпараметров
-│   └── test_validators.py         # Тесты реестра валидаторов и YAML-конфигурации
 ├── cli.py                         # Консольный интерфейс командной строки
 ├── requirements.txt               # Зависимости Python
 └── pytest.ini                     # Настройки pytest
@@ -249,9 +235,10 @@ python cli.py verify-onnx --onnx _results/catboost.onnx
 ## Использование Python API
 
 ### 1. Создание и обучение Pipeline
+
 ```python
 from src.dataset.loader import load_dataset, load_schema
-from src.pipeline.pipeline import create_pipeline
+from app.domain.pipeline import create_pipeline
 
 # Загрузка данных и схемы
 X, y, _ = load_dataset("data/processed/dataset.parquet")

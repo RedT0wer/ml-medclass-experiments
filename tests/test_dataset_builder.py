@@ -18,7 +18,7 @@ from src.dataset.dataset_builder import (
     save_dataset_from_dataframe,
 )
 from src.dataset.loader import load_dataset, load_schema
-from src.pipeline.pipeline import create_pipeline
+from app.domain.pipeline import create_pipeline
 
 
 @pytest.fixture

@@ -14,9 +14,9 @@ import pandas as pd
 import yaml
 from sklearn.model_selection import GridSearchCV, RandomizedSearchCV, StratifiedKFold
 
-from src.pipeline.pipeline import Pipeline, create_pipeline
-from src.preprocessors.base import BasePreprocessor
-from src.validators.registry import get_validator
+from app.domain.pipeline import Pipeline, create_pipeline
+from app.domain.preprocessors import BasePreprocessor
+from app.domain.validators import get_validator
 
 logger = logging.getLogger(__name__)
 

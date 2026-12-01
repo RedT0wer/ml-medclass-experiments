@@ -1,9 +1,9 @@
 """Пакет предобработчиков данных src.preprocessors."""
 
-from src.preprocessors.base import BasePreprocessor
-from src.preprocessors.booster import BoosterPreprocessor
-from src.preprocessors.onehot import OneHotPreprocessor
-from src.preprocessors.registry import (
+from .base import BasePreprocessor
+from .booster import BoosterPreprocessor
+from .onehot import OneHotPreprocessor
+from .registry import (
     PREPROCESSORS_REGISTRY,
     PreprocessorRegistration,
     create_preprocessor,

@@ -11,7 +11,7 @@ import pytest
 import yaml
 from sklearn.base import clone
 
-from src.pipeline.pipeline import Pipeline, create_pipeline
+from app.domain.pipeline import Pipeline, create_pipeline
 
 
 @pytest.fixture

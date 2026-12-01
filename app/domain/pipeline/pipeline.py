@@ -14,15 +14,14 @@ from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.model_selection import cross_validate
 from sklearn.utils.validation import check_is_fitted
 
-from src.metrics.registry import calculate_metrics, get_metric, list_metrics
-from src.models.registry import ClassifierProtocol, get_model
-from src.preprocessors.base import BasePreprocessor
-from src.preprocessors.registry import (
-    create_preprocessor,
+from app.domain.metrics import calculate_metrics, get_metric, list_metrics
+from app.domain.models import ClassifierProtocol, get_model
+from app.domain.preprocessors import (
+    BasePreprocessor,
     get_default_preprocessor_for_model,
     get_preprocessor,
 )
-from src.validators.registry import get_validator
+from app.domain.validators import get_validator
 
 logger = logging.getLogger(__name__)
 

@@ -10,7 +10,7 @@ import pytest
 import yaml
 
 from cli import main
-from src.pipeline.pipeline import Pipeline
+from app.domain.pipeline import Pipeline
 
 
 @pytest.fixture

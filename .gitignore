@@ -1,4 +1,6 @@
 _*/
+trained/
+slots/
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

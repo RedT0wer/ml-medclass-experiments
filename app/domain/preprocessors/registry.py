@@ -11,9 +11,9 @@ from typing import Any, Callable, Dict, List, Optional, Type, Union
 
 import yaml
 
-from src.preprocessors.base import BasePreprocessor
-from src.preprocessors.booster import BoosterPreprocessor
-from src.preprocessors.onehot import OneHotPreprocessor
+from .base import BasePreprocessor
+from .booster import BoosterPreprocessor
+from .onehot import OneHotPreprocessor
 
 logger = logging.getLogger(__name__)
 

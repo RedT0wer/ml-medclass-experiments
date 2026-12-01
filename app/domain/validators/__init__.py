@@ -1,6 +1,6 @@
 """Пакет валидаторов данных и кросс-валидационных разбиений."""
 
-from src.validators.registry import (
+from .registry import (
     VALIDATORS_REGISTRY,
     ValidatorProtocol,
     ValidatorRegistration,
