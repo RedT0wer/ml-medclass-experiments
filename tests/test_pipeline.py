@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 from pathlib import Path
 
@@ -101,6 +102,13 @@ def test_pipeline_save_and_load(synthetic_data: tuple[pd.DataFrame, np.ndarray])
         joblib_path = Path(tmpdir) / "pipeline.joblib"
         saved_path = pipe.save(joblib_path)
         assert saved_path.exists()
+        meta_path = Path(tmpdir) / "pipeline.meta.json"
+        assert meta_path.exists()
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        assert meta == pipe.get_meta()
+        assert [f["name"] for f in meta["input"]["features"]] == ["feature_num", "feature_cat", "feature_ord"]
+        assert meta["output"]["classes"] == [0, 1]
+        assert meta["output"]["class_names"] == ["0", "1"]
 
         loaded_pipe = Pipeline.load(saved_path)
         probs_loaded = loaded_pipe.predict_proba(X)

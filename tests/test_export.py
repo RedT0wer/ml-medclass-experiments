@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 from pathlib import Path
 
@@ -73,6 +74,15 @@ def test_onnx_export_and_validation(
 
         assert artifacts["onnx"].exists()
         assert artifacts["joblib"].exists()
+        assert artifacts["meta_path"].exists()
+        meta = artifacts["meta"]
+        assert meta == json.loads(artifacts["meta_path"].read_text(encoding="utf-8"))
+        assert "missing_value" not in meta["input"]
+        assert all("onnx_name" not in f for f in meta["input"]["features"])
+        assert [f["name"] for f in meta["input"]["features"]] == list(X_test.columns)
+        assert meta["output"]["classes"] == [0, 1]
+        assert meta["output"]["class_names"] == ["0", "1"]
+        assert meta["output"]["probabilities_name"] == "probabilities"
 
         is_valid = validate_onnx(artifacts["onnx"], pipe, X_test, atol=1e-5)
         assert is_valid is True
@@ -80,9 +90,12 @@ def test_onnx_export_and_validation(
         rep = verify_onnx_file(onnx_file, joblib_path=joblib_file)
         assert rep["status"] == "OK"
         if model_name != "avo":
+            assert meta["output"]["label_name"] == "label"
             assert len(rep["inputs"]) == X_test.shape[1]
             assert [o["name"] for o in rep["outputs"]] == ["label", "probabilities"]
             assert [o["type"] for o in rep["outputs"]] == ["tensor(int64)", "tensor(float)"]
+        else:
+            assert "label_name" not in meta["output"]
 
 
 def test_onnx_export_handles_missing_aliases() -> None:
@@ -189,6 +202,31 @@ def test_avo_onnx_edge_cases() -> None:
             onnx_path=onnx_file,
             atol=1e-5,
         )
+
+
+def test_export_meta_returned_for_joblib_and_onnx_separately(
+    train_and_test_data: tuple[pd.DataFrame, np.ndarray, pd.DataFrame, np.ndarray],
+) -> None:
+    X_train, y_train, X_test, _ = train_and_test_data
+    pipe = create_pipeline(
+        model="logreg",
+        class_names=["отёчный панкреатит", "панкреонекроз"],
+    )
+    pipe.fit(X_train, y_train)
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        j_res = export_joblib(pipe, Path(tmpdir) / "only_job.joblib")
+        assert j_res["path"].exists()
+        assert j_res["meta_path"].name == "only_job.meta.json"
+        assert j_res["meta_path"].exists()
+        assert j_res["meta"]["output"]["class_names"] == ["отёчный панкреатит", "панкреонекроз"]
+
+        explicit_meta = Path(tmpdir) / "meta.json"
+        o_res = export_onnx(pipe, Path(tmpdir) / "only_onnx.onnx", sample_input=X_test, meta_path=explicit_meta)
+        assert o_res["path"].exists()
+        assert o_res["meta_path"] == explicit_meta
+        assert explicit_meta.exists()
+        assert o_res["meta"] == json.loads(explicit_meta.read_text(encoding="utf-8"))
 
 
 def test_export_rejects_non_pipeline() -> None:

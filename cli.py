@@ -241,7 +241,11 @@ def handle_train(service: TrainingService, args: argparse.Namespace) -> None:
     artifacts = result["artifacts"]
     print(f"\n[OK] Экспорт завершен ({result['total_time']:.2f}s):")
     print(f"  Joblib: {artifacts['joblib']}")
-    print(f"  ONNX:   {artifacts['onnx']} [ONNX Runtime: OK]\n")
+    print(f"  ONNX:   {artifacts['onnx']} [ONNX Runtime: OK]")
+    if "meta_path" in artifacts:
+        print(f"  Meta:   {artifacts['meta_path']}\n")
+    else:
+        print()
 
 
 def handle_benchmark(service: BenchmarkService, args: argparse.Namespace) -> None:

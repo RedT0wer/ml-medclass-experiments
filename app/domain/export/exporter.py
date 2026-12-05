@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import logging
 import re
 import tempfile
@@ -41,13 +42,32 @@ def _to_numpy_float32(data: Union[np.ndarray, pd.DataFrame]) -> np.ndarray:
     return arr
 
 
-def export_joblib(pipeline: Pipeline, filepath: Union[str, Path]) -> Path:
+def _save_meta_file(
+    pipeline: Pipeline,
+    artifact_path: Path,
+    meta_path: Optional[Union[str, Path]] = None,
+) -> Tuple[Path, Dict[str, Any]]:
+    """Формирует и сохраняет meta.json рядом с артефактом или по явному meta_path."""
+    meta = pipeline.get_meta()
+    target_meta = Path(meta_path) if meta_path is not None else artifact_path.with_suffix(".meta.json")
+    target_meta.parent.mkdir(parents=True, exist_ok=True)
+    target_meta.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+    return target_meta, meta
+
+
+def export_joblib(
+    pipeline: Pipeline,
+    filepath: Union[str, Path],
+    meta_path: Optional[Union[str, Path]] = None,
+) -> Dict[str, Any]:
     """
-    Экспортирует пайплайн в формат Joblib.
+    Экспортирует пайплайн в формат Joblib и возвращает словарь с путями и meta.json.
     """
     if not isinstance(pipeline, Pipeline):
         raise TypeError(f"export_joblib ожидает Pipeline, получен {type(pipeline).__name__}")
-    return pipeline.save(filepath)
+    path = pipeline.save(filepath, meta_path=meta_path, save_meta=True)
+    target_meta = Path(meta_path) if meta_path is not None else path.with_suffix(".meta.json")
+    return {"path": path, "meta_path": target_meta, "meta": pipeline.get_meta()}
 
 
 _MISSING_STR_ALIASES = ("", "NaN", "nan", "None", "MISSING")
@@ -507,9 +527,10 @@ def export_onnx(
     filepath: Union[str, Path],
     sample_input: Union[np.ndarray, pd.DataFrame],
     target_opset: Optional[int] = None,
-) -> Path:
+    meta_path: Optional[Union[str, Path]] = None,
+) -> Dict[str, Any]:
     """
-    Конвертирует полный Pipeline (препроцессор + модель) в формат ONNX.
+    Конвертирует полный Pipeline (препроцессор + модель) в формат ONNX и сохраняет meta.json.
     Для AVOClassifier сохраняется отдельный путь экспорта по трансформированным признакам.
     """
     if not isinstance(pipeline, Pipeline):
@@ -529,7 +550,9 @@ def export_onnx(
     logger.info("Конвертация модели '%s' из пайплайна в ONNX (n_features=%d, opset=%s)", model_type_name, n_features, target_opset)
 
     if isinstance(inner_model, AVOClassifier):
-        return _export_avo_onnx(inner_model, path, n_features=n_features, target_opset=target_opset)
+        _export_avo_onnx(inner_model, path, n_features=n_features, target_opset=target_opset)
+        target_meta, meta = _save_meta_file(pipeline, path, meta_path=meta_path)
+        return {"path": path, "meta_path": target_meta, "meta": meta}
 
     classes = list(getattr(pipeline, "classes_", getattr(inner_model, "classes_", [])))
     opset = target_opset if target_opset is not None else (17 if isinstance(inner_model, KANClassifier) else 15)
@@ -579,7 +602,8 @@ def export_onnx(
     full_onnx = _merge_preprocessor_and_model(prep_onnx, model_onnx)
     path.write_bytes(full_onnx.SerializeToString())
     logger.info("Pipeline (препроцессор + модель '%s') экспортирован в ONNX: %s", model_type_name, path)
-    return path
+    target_meta, meta = _save_meta_file(pipeline, path, meta_path=meta_path)
+    return {"path": path, "meta_path": target_meta, "meta": meta}
 
 
 def _prepare_onnx_feed(
@@ -689,23 +713,29 @@ def export_and_validate(
     test_batch: Union[np.ndarray, pd.DataFrame],
     onnx_path: Optional[Union[str, Path]] = None,
     joblib_path: Optional[Union[str, Path]] = None,
+    meta_path: Optional[Union[str, Path]] = None,
     atol: float = 1e-5,
-) -> Dict[str, Path]:
+) -> Dict[str, Any]:
     """
-    Экспортирует пайплайн в Joblib и/или ONNX с обязательной валидацией через ONNX Runtime.
+    Экспортирует пайплайн в Joblib и/или ONNX, сохраняет meta.json и валидирует ONNX Runtime.
     """
     if not isinstance(pipeline, Pipeline):
         raise TypeError(f"export_and_validate ожидает Pipeline, получен {type(pipeline).__name__}")
 
-    artifacts: Dict[str, Path] = {}
+    artifacts: Dict[str, Any] = {}
 
     if joblib_path is not None:
-        artifacts["joblib"] = pipeline.save(joblib_path)
+        j_res = export_joblib(pipeline, joblib_path, meta_path=meta_path)
+        artifacts["joblib"] = j_res["path"]
+        artifacts["meta_path"] = j_res["meta_path"]
+        artifacts["meta"] = j_res["meta"]
 
     if onnx_path is not None:
-        out_onnx = export_onnx(pipeline, onnx_path, sample_input=test_batch)
-        validate_onnx(out_onnx, pipeline, test_batch, atol=atol)
-        artifacts["onnx"] = out_onnx
+        o_res = export_onnx(pipeline, onnx_path, sample_input=test_batch, meta_path=meta_path)
+        validate_onnx(o_res["path"], pipeline, test_batch, atol=atol)
+        artifacts["onnx"] = o_res["path"]
+        artifacts["meta_path"] = o_res["meta_path"]
+        artifacts["meta"] = o_res["meta"]
 
     return artifacts
 

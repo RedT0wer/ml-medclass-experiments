@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import logging
 from pathlib import Path
 from typing import Any, Dict, Optional, Sequence, Union
@@ -46,6 +47,7 @@ class Pipeline(BaseEstimator, ClassifierMixin):
         schema: Optional[Dict[str, Any]] = None,
         models_config_path: Optional[Union[str, Path]] = None,
         preprocessors_config_path: Optional[Union[str, Path]] = None,
+        class_names: Optional[Sequence[str]] = None,
     ):
         self.preprocessor = preprocessor
         self.model = model
@@ -54,6 +56,7 @@ class Pipeline(BaseEstimator, ClassifierMixin):
         self.schema = copy.deepcopy(schema) if schema is not None else None
         self.models_config_path = models_config_path
         self.preprocessors_config_path = preprocessors_config_path
+        self.class_names = [str(c) for c in class_names] if class_names is not None else None
 
     def _init_components(self) -> tuple[BasePreprocessor, ClassifierProtocol]:
         """Инициализирует экземпляры препроцессора и модели из строковых имен или объектов."""
@@ -90,6 +93,12 @@ class Pipeline(BaseEstimator, ClassifierMixin):
         """
         y_arr = np.asarray(y)
         self.classes_ = np.unique(y_arr)
+        if self.class_names is not None:
+            self.class_names_ = [str(c) for c in self.class_names]
+        elif isinstance(self.schema, dict) and self.schema.get("class_names"):
+            self.class_names_ = [str(c) for c in self.schema["class_names"]]
+        else:
+            self.class_names_ = [str(c) for c in self.classes_]
 
         # Сохраняем исходные имена признаков
         if hasattr(X, "columns"):
@@ -224,12 +233,74 @@ class Pipeline(BaseEstimator, ClassifierMixin):
 
         return summary
 
-    def save(self, filepath: Union[str, Path]) -> Path:
-        """Сохраняет обученный пайплайн в Joblib-файл."""
+    def get_meta(self, extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """Формирует минимальный meta.json словарь для обученного пайплайна."""
+        check_is_fitted(self, ["preprocessor_", "model_"])
+        prep = self.preprocessor_
+        num_cols = set(
+            getattr(prep, "active_num_", None)
+            or getattr(prep, "numeric_cols_", None)
+            or []
+        )
+        feature_names = list(
+            getattr(self, "feature_names_in_", None)
+            or getattr(prep, "feature_names_in_", None)
+            or []
+        )
+        features_meta = [
+            {"name": str(col), "dtype": "float" if col in num_cols else "string"}
+            for col in feature_names
+        ]
+
+        classes_raw = getattr(self, "classes_", getattr(self.model_, "classes_", []))
+        classes_list = [
+            int(c) if isinstance(c, (np.integer, int))
+            else (float(c) if isinstance(c, (np.floating, float)) else str(c))
+            for c in classes_raw
+        ]
+        class_names_raw = getattr(self, "class_names_", None)
+        if class_names_raw is not None and len(class_names_raw) == len(classes_list):
+            class_names = [str(c) for c in class_names_raw]
+        else:
+            class_names = [str(c) for c in classes_list]
+
+        is_avo = type(self.model_).__name__ == "AVOClassifier"
+        output_meta: Dict[str, Any] = {
+            "probabilities_name": "probabilities",
+            "classes": classes_list,
+            "class_names": class_names,
+        }
+        if not is_avo:
+            output_meta["label_name"] = "label"
+
+        meta: Dict[str, Any] = {
+            "model_name": self.model if isinstance(self.model, str) else type(self.model_).__name__,
+            "preprocessor": self.preprocessor if isinstance(self.preprocessor, str) else type(prep).__name__,
+            "input": {"features": features_meta},
+            "output": output_meta,
+        }
+        if extra:
+            meta.update(extra)
+        return meta
+
+    def save(
+        self,
+        filepath: Union[str, Path],
+        meta_path: Optional[Union[str, Path]] = None,
+        save_meta: bool = True,
+    ) -> Path:
+        """Сохраняет обученный пайплайн в Joblib-файл и (по умолчанию) сопутствующий meta.json."""
         check_is_fitted(self, ["preprocessor_", "model_"])
         path = Path(filepath)
         path.parent.mkdir(parents=True, exist_ok=True)
         joblib.dump(self, path)
+        if save_meta:
+            target_meta = Path(meta_path) if meta_path is not None else path.with_suffix(".meta.json")
+            target_meta.parent.mkdir(parents=True, exist_ok=True)
+            target_meta.write_text(
+                json.dumps(self.get_meta(), indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
         logger.info("Пайплайн сохранен: %s", path)
         return path
 
@@ -256,6 +327,7 @@ class Pipeline(BaseEstimator, ClassifierMixin):
             "schema": copy.deepcopy(self.schema),
             "models_config_path": self.models_config_path,
             "preprocessors_config_path": self.preprocessors_config_path,
+            "class_names": copy.deepcopy(self.class_names),
         }
         if deep:
             # Предоставляем прямой доступ к гиперпараметрам модели и препроцессора
@@ -280,6 +352,8 @@ class Pipeline(BaseEstimator, ClassifierMixin):
                 self.models_config_path = value
             elif key == "preprocessors_config_path":
                 self.preprocessors_config_path = value
+            elif key == "class_names":
+                self.class_names = [str(c) for c in value] if value is not None else None
             elif key.startswith("model__"):
                 sub_key = key[len("model__") :]
                 self.model_params[sub_key] = value
@@ -300,6 +374,7 @@ class Pipeline(BaseEstimator, ClassifierMixin):
             schema=copy.deepcopy(self.schema),
             models_config_path=self.models_config_path,
             preprocessors_config_path=self.preprocessors_config_path,
+            class_names=copy.deepcopy(self.class_names),
         )
 
 
@@ -311,6 +386,7 @@ def create_pipeline(
     schema: Optional[Dict[str, Any]] = None,
     models_config_path: Optional[Union[str, Path]] = None,
     preprocessors_config_path: Optional[Union[str, Path]] = None,
+    class_names: Optional[Sequence[str]] = None,
     **kwargs: Any,
 ) -> Pipeline:
     """
@@ -329,4 +405,5 @@ def create_pipeline(
         schema=schema,
         models_config_path=models_config_path,
         preprocessors_config_path=preprocessors_config_path,
+        class_names=class_names,
     )

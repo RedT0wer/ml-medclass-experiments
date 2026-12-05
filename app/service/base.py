@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 from pathlib import Path
@@ -21,10 +22,12 @@ def get_logger(name: str) -> logging.Logger:
 
 
 def load_xy_schema(dataset_path: str) -> Tuple[Any, np.ndarray, Any]:
-    """Загружает X, y (как ndarray) и schema одним вызовом."""
-    X, y, _ = load_dataset(dataset_path)
+    """Загружает X, y (как ndarray) и schema (включая class_names из целевой колонки) одним вызовом."""
+    X, y, label_encoder = load_dataset(dataset_path)
     schema = load_schema(dataset_path)
-    return X, np.asarray(y), schema
+    schema_with_classes = copy.deepcopy(schema) if isinstance(schema, dict) else {}
+    schema_with_classes.setdefault("class_names", [str(c) for c in label_encoder.classes_])
+    return X, np.asarray(y), schema_with_classes
 
 
 def resolve_model_params(

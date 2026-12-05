@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 from pathlib import Path
 
@@ -166,6 +167,11 @@ def test_cli_train_and_verify(model_name: str, temp_dataset_csv: str) -> None:
 
         assert onnx_path.exists()
         assert joblib_path.exists()
+        meta_path = Path(tmpdir) / "pipeline.meta.json"
+        assert meta_path.exists()
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        assert meta["output"]["classes"] == [0, 1]
+        assert meta["output"]["class_names"] == ["0", "1"]
 
         verify_argv = [
             "verify-onnx",
@@ -174,6 +180,33 @@ def test_cli_train_and_verify(model_name: str, temp_dataset_csv: str) -> None:
             "--joblib", str(joblib_path),
         ]
         main(verify_argv)
+
+
+def test_cli_train_collects_class_names_from_target_column() -> None:
+    df = pd.DataFrame({
+        "f1": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] * 4,
+        "f2": ["a", "b", "c", "a", "b", "c"] * 4,
+        "diagnosis": ["острый панкреатит", "среднетяжелый панкреатит", "тяжелый панкреатит"] * 8,
+    })
+    with tempfile.TemporaryDirectory() as tmpdir:
+        csv_path = Path(tmpdir) / "dataset.csv"
+        df.to_csv(csv_path, sep=";", index=False)
+        onnx_path = Path(tmpdir) / "model.onnx"
+        joblib_path = Path(tmpdir) / "model.joblib"
+        main([
+            "train",
+            "--model", "logreg",
+            "--dataset", str(csv_path),
+            "--export-onnx", str(onnx_path),
+            "--export-joblib", str(joblib_path),
+        ])
+        meta = json.loads((Path(tmpdir) / "model.meta.json").read_text(encoding="utf-8"))
+        assert meta["output"]["classes"] == [0, 1, 2]
+        assert meta["output"]["class_names"] == sorted([
+            "острый панкреатит",
+            "среднетяжелый панкреатит",
+            "тяжелый панкреатит",
+        ])
 
 
 def test_cli_train_with_model_params(temp_dataset_csv: str) -> None:
