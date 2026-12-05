@@ -16,7 +16,7 @@ from sklearn.model_selection import GridSearchCV, RandomizedSearchCV, Stratified
 
 from app.domain.pipeline import Pipeline, create_pipeline
 from app.domain.preprocessors import BasePreprocessor
-from app.domain.validators import get_validator
+from app.domain.validators import get_default_validator_name, get_validator
 
 logger = logging.getLogger(__name__)
 
@@ -228,12 +228,20 @@ class HyperparameterTuner:
             best_params_clean,
         )
 
+        best_pipe = searcher.best_estimator_
+        best_pipe.last_validator_ = (
+            self.validator_name
+            if self.validator_name is not None
+            else get_default_validator_name(self.validators_config_path)
+        )
+        best_pipe.last_cv_metrics_ = {self.scoring: float(searcher.best_score_)}
+
         return TuningResult(
             model_name=self.model_name,
             best_params=best_params_clean,
             best_score=float(searcher.best_score_),
             scoring_metric=self.scoring,
-            best_pipeline=searcher.best_estimator_,
+            best_pipeline=best_pipe,
             cv_results=searcher.cv_results_,
         )
 

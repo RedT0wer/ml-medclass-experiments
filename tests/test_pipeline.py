@@ -109,6 +109,11 @@ def test_pipeline_save_and_load(synthetic_data: tuple[pd.DataFrame, np.ndarray])
         assert [f["name"] for f in meta["input"]["features"]] == ["feature_num", "feature_cat", "feature_ord"]
         assert meta["output"]["classes"] == [0, 1]
         assert meta["output"]["class_names"] == ["0", "1"]
+        for key in ("model_id", "model_name", "preprocessor", "validator", "params", "metrics", "confusion_matrix", "created_at"):
+            assert key in meta
+        assert meta["model_name"] == "logreg"
+        assert meta["preprocessor"] == "scaled_onehot"
+        assert isinstance(meta["params"], dict) and "C" in meta["params"]
 
         loaded_pipe = Pipeline.load(saved_path)
         probs_loaded = loaded_pipe.predict_proba(X)

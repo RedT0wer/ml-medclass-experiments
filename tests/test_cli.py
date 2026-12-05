@@ -172,6 +172,14 @@ def test_cli_train_and_verify(model_name: str, temp_dataset_csv: str) -> None:
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
         assert meta["output"]["classes"] == [0, 1]
         assert meta["output"]["class_names"] == ["0", "1"]
+        assert meta["model_id"].startswith(f"{model_name}_")
+        assert meta["model_name"] == model_name
+        assert meta["validator"] == "stratified_kfold"
+        assert isinstance(meta["params"], dict)
+        assert isinstance(meta["metrics"], dict) and "accuracy" in meta["metrics"]
+        assert isinstance(meta["confusion_matrix"], list) and len(meta["confusion_matrix"]) == 2
+        assert sum(sum(r) for r in meta["confusion_matrix"]) == 30
+        assert isinstance(meta["created_at"], str) and len(meta["created_at"]) > 0
 
         verify_argv = [
             "verify-onnx",

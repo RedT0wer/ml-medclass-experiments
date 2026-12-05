@@ -5,6 +5,8 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional, Sequence, Union
 
@@ -12,19 +14,39 @@ import joblib
 import numpy as np
 import pandas as pd
 from sklearn.base import BaseEstimator, ClassifierMixin
+from sklearn.metrics import confusion_matrix
 from sklearn.model_selection import cross_validate
 from sklearn.utils.validation import check_is_fitted
 
 from app.domain.metrics import calculate_metrics, get_metric, list_metrics
-from app.domain.models import ClassifierProtocol, get_model
+from app.domain.models import ClassifierProtocol, get_model, get_model_params
 from app.domain.preprocessors import (
     BasePreprocessor,
     get_default_preprocessor_for_model,
     get_preprocessor,
 )
-from app.domain.validators import get_validator
+from app.domain.validators import get_default_validator_name, get_validator
 
 logger = logging.getLogger(__name__)
+
+
+def _json_safe(value: Any) -> Any:
+    """Приводит numpy/Path значения к JSON-совместимым типам."""
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
+    if isinstance(value, np.ndarray):
+        return [_json_safe(v) for v in value.tolist()]
+    if isinstance(value, (np.integer,)):
+        return int(value)
+    if isinstance(value, (np.floating,)):
+        return float(value)
+    if isinstance(value, (np.bool_,)):
+        return bool(value)
+    if isinstance(value, Path):
+        return str(value)
+    return value
 
 
 class Pipeline(BaseEstimator, ClassifierMixin):
@@ -113,6 +135,32 @@ class Pipeline(BaseEstimator, ClassifierMixin):
 
         prep_inst, model_inst = self._init_components()
 
+        self.model_name_ = (
+            self.model.lower().strip()
+            if isinstance(self.model, str)
+            else type(model_inst).__name__
+        )
+        if isinstance(self.preprocessor, str):
+            p_name = self.preprocessor.lower().strip()
+            self.preprocessor_name_ = (
+                get_default_preprocessor_for_model(self.model_name_.lower(), config_path=self.preprocessors_config_path)
+                if p_name == "auto"
+                else p_name
+            )
+        elif self.preprocessor is None:
+            self.preprocessor_name_ = get_default_preprocessor_for_model(
+                self.model_name_.lower(), config_path=self.preprocessors_config_path
+            )
+        else:
+            self.preprocessor_name_ = type(prep_inst).__name__
+
+        if isinstance(self.model, str):
+            eff_params = get_model_params(self.model, config_path=self.models_config_path)
+            eff_params.update(self.model_params)
+            self.effective_params_ = _json_safe(eff_params)
+        else:
+            self.effective_params_ = _json_safe(self.model_params)
+
         logger.debug("Обучение препроцессора %s...", type(prep_inst).__name__)
         X_proc = prep_inst.fit_transform(X, y_arr)
 
@@ -122,6 +170,8 @@ class Pipeline(BaseEstimator, ClassifierMixin):
         logger.debug("Обучение модели %s на данных формы %s...", type(model_inst).__name__, X_proc.shape)
         model_inst.fit(X_proc, y_arr, **fit_params)
         self.model_ = model_inst
+        self.model_id_ = f"{self.model_name_}_{uuid.uuid4().hex[:8]}"
+        self.created_at_ = datetime.now(timezone.utc).isoformat()
 
         return self
 
@@ -197,6 +247,17 @@ class Pipeline(BaseEstimator, ClassifierMixin):
 
         val_kwargs: Dict[str, Any] = {"random_state": random_state} if random_state is not None else {}
         cv_splitter = get_validator(validator, config_path=validators_config_path, **val_kwargs)
+        if validator is None or isinstance(validator, int):
+            try:
+                resolved_val_name = get_default_validator_name(validators_config_path)
+            except KeyError:
+                resolved_val_name = type(cv_splitter).__name__
+        elif isinstance(validator, str):
+            resolved_val_name = validator.lower().strip()
+        else:
+            resolved_val_name = type(cv_splitter).__name__
+
+        splits = list(cv_splitter.split(X, y_arr))
 
         def _cv_scorer(estimator: Pipeline, X_fold: Any, y_fold: Any) -> Dict[str, float]:
             y_pred = estimator.predict(X_fold)
@@ -216,11 +277,28 @@ class Pipeline(BaseEstimator, ClassifierMixin):
             estimator=self,
             X=X,
             y=y_arr,
-            cv=cv_splitter,
+            cv=splits,
             scoring=_cv_scorer,
             return_train_score=True,
+            return_estimator=True,
             error_score="raise",
         )
+
+        y_val_all = []
+        y_pred_all = []
+        for est, (_, val_idx) in zip(cv_results["estimator"], splits):
+            X_val = X.iloc[val_idx] if hasattr(X, "iloc") else X[val_idx]
+            y_val_all.append(y_arr[val_idx])
+            y_pred_all.append(np.asarray(est.predict(X_val)).ravel())
+
+        cm_list: list[list[int]] = []
+        if y_val_all:
+            cm = confusion_matrix(
+                np.concatenate(y_val_all),
+                np.concatenate(y_pred_all),
+                labels=np.unique(y_arr),
+            )
+            cm_list = cm.tolist()
 
         summary: Dict[str, Any] = {}
         for m in requested_metrics:
@@ -230,6 +308,10 @@ class Pipeline(BaseEstimator, ClassifierMixin):
             summary[f"val_{m}_std"] = float(np.std(val_scores))
             summary[f"tr_{m}_mean"] = float(np.mean(tr_scores))
             summary[f"tr_{m}_std"] = float(np.std(tr_scores))
+
+        self.last_validator_ = resolved_val_name
+        self.last_cv_metrics_ = {m: summary[f"val_{m}_mean"] for m in requested_metrics}
+        self.last_confusion_matrix_ = cm_list
 
         return summary
 
@@ -273,9 +355,25 @@ class Pipeline(BaseEstimator, ClassifierMixin):
         if not is_avo:
             output_meta["label_name"] = "label"
 
+        model_name = getattr(
+            self,
+            "model_name_",
+            self.model if isinstance(self.model, str) else type(self.model_).__name__,
+        )
+        prep_name = getattr(
+            self,
+            "preprocessor_name_",
+            self.preprocessor if isinstance(self.preprocessor, str) else type(prep).__name__,
+        )
         meta: Dict[str, Any] = {
-            "model_name": self.model if isinstance(self.model, str) else type(self.model_).__name__,
-            "preprocessor": self.preprocessor if isinstance(self.preprocessor, str) else type(prep).__name__,
+            "model_id": getattr(self, "model_id_", f"{model_name}_{uuid.uuid4().hex[:8]}"),
+            "model_name": model_name,
+            "preprocessor": prep_name,
+            "validator": getattr(self, "last_validator_", None),
+            "params": _json_safe(getattr(self, "effective_params_", self.model_params)),
+            "metrics": _json_safe(getattr(self, "last_cv_metrics_", {})),
+            "confusion_matrix": _json_safe(getattr(self, "last_confusion_matrix_", [])),
+            "created_at": getattr(self, "created_at_", datetime.now(timezone.utc).isoformat()),
             "input": {"features": features_meta},
             "output": output_meta,
         }
