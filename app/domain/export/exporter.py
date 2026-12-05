@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import io
 import logging
+import re
+import tempfile
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import joblib
 import numpy as np
@@ -14,6 +16,12 @@ import onnx
 import onnxruntime as ort
 import pandas as pd
 import skl2onnx
+from onnx import TensorProto, helper
+from skl2onnx.common.data_types import FloatTensorType as SklFloatTensorType
+from skl2onnx.common.data_types import StringTensorType as SklStringTensorType
+from sklearn.compose import ColumnTransformer
+from sklearn.impute import SimpleImputer
+from sklearn.preprocessing import OrdinalEncoder
 from sklearn.utils.validation import check_is_fitted
 
 from app.domain.models.avo import AVOClassifier
@@ -42,13 +50,15 @@ def export_joblib(pipeline: Pipeline, filepath: Union[str, Path]) -> Path:
     return pipeline.save(filepath)
 
 
+_MISSING_STR_ALIASES = ("", "NaN", "nan", "None", "MISSING")
+
+
 def _export_kan_onnx(
     inner_model: KANClassifier,
-    path: Path,
     n_features: int,
-    target_opset: Optional[int] = None,
-) -> Path:
-    """Конвертирует обученную модель KANClassifier в ONNX с выходом вероятностей."""
+    target_opset: int = 17,
+) -> onnx.ModelProto:
+    """Конвертирует обученную модель KANClassifier в ONNX-граф с выходами label и probabilities."""
     import torch
     import torch.nn as nn
 
@@ -61,15 +71,27 @@ def _export_kan_onnx(
     param = next(kan_mod.parameters(), None)
     device = param.device if param is not None else torch.device("cpu")
 
+    classes_arr = np.asarray(inner_model.classes_)
+    is_int_classes = bool(np.issubdtype(classes_arr.dtype, np.integer))
+
     class _KANProbWrapper(nn.Module):
         def __init__(self, kan_module: Any) -> None:
             super().__init__()
             self.kan_module = kan_module
+            if is_int_classes:
+                self.register_buffer(
+                    "classes_t",
+                    torch.tensor(classes_arr.astype(np.int64), dtype=torch.int64, device=device),
+                )
+            else:
+                self.classes_t = None
 
-        def forward(self, x: torch.Tensor) -> torch.Tensor:
-            return torch.softmax(self.kan_module(x), dim=-1)
+        def forward(self, x: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+            probs = torch.softmax(self.kan_module(x), dim=-1)
+            idx = torch.argmax(probs, dim=-1)
+            label = self.classes_t[idx] if self.classes_t is not None else idx
+            return label, probs
 
-    opset = target_opset if target_opset is not None else 17
     kan_mod.eval()
     kan_mod.save_act = False
     try:
@@ -82,20 +104,22 @@ def _export_kan_onnx(
             dummy_input,
             buffer,
             input_names=["input"],
-            output_names=["probabilities"],
-            dynamic_axes={"input": {0: "batch_size"}, "probabilities": {0: "batch_size"}},
-            opset_version=opset,
+            output_names=["label", "probabilities"],
+            dynamic_axes={
+                "input": {0: "batch_size"},
+                "label": {0: "batch_size"},
+                "probabilities": {0: "batch_size"},
+            },
+            opset_version=target_opset,
             dynamo=False,
         )
     finally:
         kan_mod.save_act = orig_save_act
         kan_mod.train(was_training)
 
-    onnx_bytes = buffer.getvalue()
-    onnx.checker.check_model(onnx.load_model_from_string(onnx_bytes))
-    path.write_bytes(onnx_bytes)
-    logger.info("KAN модель экспортирована в ONNX: %s", path)
-    return path
+    onnx_model = onnx.load_model_from_string(buffer.getvalue())
+    onnx.checker.check_model(onnx_model)
+    return onnx_model
 
 
 def _export_avo_onnx(
@@ -256,6 +280,228 @@ def _export_avo_onnx(
     return path
 
 
+def _build_preprocessor_ct(pipeline: Pipeline) -> Tuple[ColumnTransformer, set[str]]:
+    """Возвращает обученный ColumnTransformer и множество числовых колонок препроцессора."""
+    prep = pipeline.preprocessor_
+    if hasattr(prep, "transformer_"):
+        return prep.transformer_, set(getattr(prep, "active_num_", []))
+
+    feature_names = list(getattr(prep, "feature_names_in_", None) or pipeline.feature_names_in_ or [])
+    num_cols = set(getattr(prep, "numeric_cols_", []))
+    cat_cols = list(getattr(prep, "categorical_cols_", []))
+    encoder = getattr(prep, "encoder_", None)
+    unknown_val = int(getattr(prep, "unknown_value", -1))
+    missing_val = str(getattr(prep, "missing_value", "отсутствует"))
+
+    transformers = []
+    dummy_row: Dict[str, Any] = {}
+    for idx, col in enumerate(feature_names):
+        if col in cat_cols and encoder is not None:
+            cat_idx = cat_cols.index(col)
+            cats = [encoder.categories_[cat_idx].tolist()]
+            enc = OrdinalEncoder(
+                categories=cats,
+                handle_unknown="use_encoded_value",
+                unknown_value=unknown_val,
+                dtype=np.float32,
+            )
+            transformers.append((f"c_{idx}", enc, [col]))
+            dummy_row[col] = cats[0][0] if cats[0] else missing_val
+        else:
+            imp = SimpleImputer(strategy="constant", fill_value=0.0)
+            transformers.append((f"c_{idx}", imp, [col]))
+            dummy_row[col] = 0.0
+
+    ct = ColumnTransformer(
+        transformers=transformers or [("empty", "passthrough", [])],
+        remainder="drop",
+        verbose_feature_names_out=False,
+    )
+    if feature_names:
+        ct.fit(pd.DataFrame([dummy_row], columns=feature_names))
+    return ct, num_cols
+
+
+def _patch_missing_aliases_in_onnx(model_proto: onnx.ModelProto, missing_value: str) -> None:
+    """Нормализует алиасы пропусков (MISSING, '', nan, None) в LabelEncoder/OneHotEncoder ONNX-графа."""
+    missing_bytes = missing_value.encode("utf-8")
+    alias_bytes = [a.encode("utf-8") for a in _MISSING_STR_ALIASES if a != missing_value]
+    alias_set = set(alias_bytes)
+    new_nodes = []
+
+    for node in model_proto.graph.node:
+        if node.domain == "ai.onnx.ml" and node.op_type == "LabelEncoder":
+            keys_attr = next((a for a in node.attribute if a.name == "keys_strings"), None)
+            vals_attr = next((a for a in node.attribute if a.name == "values_int64s"), None)
+            default_attr = next((a for a in node.attribute if a.name == "default_int64"), None)
+            if keys_attr is not None and vals_attr is not None:
+                keys_list = list(keys_attr.strings)
+                vals_list = list(vals_attr.ints)
+                if missing_bytes in keys_list:
+                    m_val = vals_list[keys_list.index(missing_bytes)]
+                    existing = set(keys_list)
+                    for ab in alias_bytes:
+                        if ab not in existing:
+                            keys_list.append(ab)
+                            vals_list.append(m_val)
+                else:
+                    # В Python _fill_missing заменяет алиасы на missing_value (который отсутствует в keys -> default_int64)
+                    filtered = [(k, v) for k, v in zip(keys_list, vals_list) if k not in alias_set]
+                    keys_list = [k for k, _ in filtered]
+                    vals_list = [v for _, v in filtered]
+                    if default_attr is not None and len(keys_list) < len(list(keys_attr.strings)):
+                        pass  # удаление алиаса из keys_strings переводит его в default_int64
+                del keys_attr.strings[:]
+                keys_attr.strings.extend(keys_list)
+                del vals_attr.ints[:]
+                vals_attr.ints.extend(vals_list)
+            new_nodes.append(node)
+        elif node.domain == "ai.onnx.ml" and node.op_type == "OneHotEncoder":
+            cats_attr = next((a for a in node.attribute if a.name == "cats_strings"), None)
+            if cats_attr is not None and missing_bytes in cats_attr.strings:
+                cats = list(cats_attr.strings)
+                m_idx = cats.index(missing_bytes)
+                keys = list(cats)
+                vals = list(range(len(cats)))
+                existing = set(keys)
+                for ab in alias_bytes:
+                    if ab not in existing:
+                        keys.append(ab)
+                        vals.append(m_idx)
+                le_out = f"{node.output[0]}_le_idx"
+                le_node = helper.make_node(
+                    "LabelEncoder",
+                    [node.input[0]],
+                    [le_out],
+                    domain="ai.onnx.ml",
+                    keys_strings=keys,
+                    values_int64s=vals,
+                    default_int64=-1,
+                )
+                ohe_node = helper.make_node(
+                    "OneHotEncoder",
+                    [le_out],
+                    list(node.output),
+                    domain="ai.onnx.ml",
+                    cats_int64s=list(range(len(cats))),
+                    zeros=1,
+                )
+                new_nodes.extend([le_node, ohe_node])
+            else:
+                new_nodes.append(node)
+        else:
+            new_nodes.append(node)
+
+    del model_proto.graph.node[:]
+    model_proto.graph.node.extend(new_nodes)
+
+
+def _build_preprocessor_onnx(pipeline: Pipeline, opset: int) -> onnx.ModelProto:
+    """Конвертирует препроцессор Pipeline в ONNX-граф с именованными сырыми входами."""
+    feature_names = list(getattr(pipeline, "feature_names_in_", None) or getattr(pipeline.preprocessor_, "feature_names_in_", []))
+    if not feature_names:
+        raise RuntimeError("У пайплайна отсутствуют feature_names_in_, невозможно экспортировать препроцессор в ONNX.")
+
+    ct, num_cols = _build_preprocessor_ct(pipeline)
+    initial_types = [
+        (col, SklFloatTensorType([None, 1]) if col in num_cols else SklStringTensorType([None, 1]))
+        for col in feature_names
+    ]
+    prep_onnx = skl2onnx.to_onnx(
+        ct,
+        initial_types=initial_types,
+        target_opset={"": opset, "ai.onnx.ml": 3},
+    )
+    missing_val = str(getattr(pipeline.preprocessor_, "missing_value", "отсутствует"))
+    _patch_missing_aliases_in_onnx(prep_onnx, missing_val)
+    return prep_onnx
+
+
+def _unify_classifier_outputs(
+    model_proto: onnx.ModelProto,
+    classes: Sequence[Any],
+    derive_label_from_probs: bool = False,
+) -> onnx.ModelProto:
+    """Убирает ZipMap (при наличии) и приводит выходы к единым [label, probabilities]."""
+    n_classes = int(len(classes))
+    for node in list(model_proto.graph.node):
+        if node.op_type == "ZipMap":
+            prob_tensor_in = node.input[0]
+            prob_out = node.output[0]
+            model_proto.graph.node.remove(node)
+            for src_node in model_proto.graph.node:
+                for idx, out_name in enumerate(src_node.output):
+                    if out_name == prob_tensor_in:
+                        src_node.output[idx] = prob_out
+
+    if len(model_proto.graph.output) >= 2:
+        label_name = model_proto.graph.output[0].name
+        prob_name = model_proto.graph.output[1].name
+        if label_name != "label" or prob_name != "probabilities":
+            rename_map = {label_name: "label", prob_name: "probabilities"}
+            for node in model_proto.graph.node:
+                for idx, inp in enumerate(node.input):
+                    if inp in rename_map:
+                        node.input[idx] = rename_map[inp]
+                for idx, out in enumerate(node.output):
+                    if out in rename_map:
+                        node.output[idx] = rename_map[out]
+
+        if derive_label_from_probs:
+            for node in model_proto.graph.node:
+                for idx, out in enumerate(node.output):
+                    if out == "label":
+                        node.output[idx] = "_orig_label_unused"
+            argmax_node = helper.make_node(
+                "ArgMax", ["probabilities"], ["_prob_argmax"], axis=1, keepdims=0
+            )
+            classes_arr = np.asarray(classes)
+            if np.issubdtype(classes_arr.dtype, np.integer):
+                from onnx import numpy_helper
+
+                cls_name = "_unified_classes_i64"
+                model_proto.graph.initializer.append(
+                    numpy_helper.from_array(classes_arr.astype(np.int64), name=cls_name)
+                )
+                gather_node = helper.make_node("Gather", [cls_name, "_prob_argmax"], ["label"], axis=0)
+                model_proto.graph.node.extend([argmax_node, gather_node])
+            else:
+                argmax_node.output[0] = "label"
+                model_proto.graph.node.append(argmax_node)
+
+        model_proto.graph.output[0].CopyFrom(
+            helper.make_tensor_value_info("label", TensorProto.INT64, [None])
+        )
+        model_proto.graph.output[1].CopyFrom(
+            helper.make_tensor_value_info("probabilities", TensorProto.FLOAT, [None, n_classes])
+        )
+    return model_proto
+
+
+def _merge_preprocessor_and_model(prep_onnx: onnx.ModelProto, model_onnx: onnx.ModelProto) -> onnx.ModelProto:
+    """Склеивает ONNX-препроцессор и ONNX-модель в единый граф."""
+    prefixed_prep = onnx.compose.add_prefix(prep_onnx, prefix="prep_", rename_inputs=False)
+
+    opsets: Dict[str, int] = {}
+    for m in (prefixed_prep, model_onnx):
+        for op in m.opset_import:
+            opsets[op.domain] = max(opsets.get(op.domain, 0), op.version)
+    for m in (prefixed_prep, model_onnx):
+        del m.opset_import[:]
+        for domain, version in opsets.items():
+            m.opset_import.append(helper.make_opsetid(domain, version))
+        m.ir_version = min(max(prefixed_prep.ir_version, model_onnx.ir_version), 10)
+
+    merged = onnx.compose.merge_models(
+        prefixed_prep,
+        model_onnx,
+        io_map=[(prefixed_prep.graph.output[0].name, model_onnx.graph.input[0].name)],
+    )
+    merged.ir_version = min(merged.ir_version, 10)
+    onnx.checker.check_model(merged)
+    return merged
+
+
 def export_onnx(
     pipeline: Pipeline,
     filepath: Union[str, Path],
@@ -263,8 +509,8 @@ def export_onnx(
     target_opset: Optional[int] = None,
 ) -> Path:
     """
-    Конвертирует модель из Pipeline в формат ONNX с использованием трансформированного образца данных.
-    Поддерживает: CatBoost, LightGBM, XGBoost, KAN, AVO, Scikit-learn модели.
+    Конвертирует полный Pipeline (препроцессор + модель) в формат ONNX.
+    Для AVOClassifier сохраняется отдельный путь экспорта по трансформированным признакам.
     """
     if not isinstance(pipeline, Pipeline):
         raise TypeError(f"Экспорт ONNX поддерживает только Pipeline, получен {type(pipeline).__name__}")
@@ -275,7 +521,6 @@ def export_onnx(
     path = Path(filepath)
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    # Трансформируем тестовый образец через препроцессор пайплайна
     X_sample = np.asarray(pipeline.transform(sample_input), dtype=np.float32)
     n_features = X_sample.shape[1]
     inner_model = pipeline.model_
@@ -283,55 +528,113 @@ def export_onnx(
 
     logger.info("Конвертация модели '%s' из пайплайна в ONNX (n_features=%d, opset=%s)", model_type_name, n_features, target_opset)
 
-    if isinstance(inner_model, KANClassifier):
-        return _export_kan_onnx(inner_model, path, n_features=n_features, target_opset=target_opset)
-
     if isinstance(inner_model, AVOClassifier):
         return _export_avo_onnx(inner_model, path, n_features=n_features, target_opset=target_opset)
 
-    if "catboost" in model_type_name:
-        if hasattr(inner_model, "save_model"):
-            inner_model.save_model(str(path), format="onnx")
-            logger.info("CatBoost модель экспортирована в ONNX: %s", path)
-            return path
+    classes = list(getattr(pipeline, "classes_", getattr(inner_model, "classes_", [])))
+    opset = target_opset if target_opset is not None else (17 if isinstance(inner_model, KANClassifier) else 15)
+    is_lgbm = "lgbm" in model_type_name or "lightgbm" in model_type_name
 
-    if "lgbm" in model_type_name or "lightgbm" in model_type_name:
+    if isinstance(inner_model, KANClassifier):
+        model_onnx = _export_kan_onnx(inner_model, n_features=n_features, target_opset=opset)
+    elif "catboost" in model_type_name and hasattr(inner_model, "save_model"):
+        with tempfile.NamedTemporaryFile(suffix=".onnx", delete=False) as tmp:
+            tmp_path = Path(tmp.name)
+        try:
+            inner_model.save_model(str(tmp_path), format="onnx")
+            model_onnx = onnx.load(str(tmp_path))
+        finally:
+            tmp_path.unlink(missing_ok=True)
+    elif is_lgbm:
         import onnxmltools
         from onnxmltools.convert.common.data_types import FloatTensorType as OnnxMLFloatTensorType
 
         initial_types = [("input", OnnxMLFloatTensorType([None, n_features]))]
-        kwargs: Dict[str, Any] = {"initial_types": initial_types, "zipmap": False}
-        if target_opset is not None:
-            kwargs["target_opset"] = target_opset
-        onnx_model = onnxmltools.convert_lightgbm(inner_model, **kwargs)
-        path.write_bytes(onnx_model.SerializeToString())
-        logger.info("LightGBM модель экспортирована в ONNX: %s", path)
-        return path
-
-    if "xgb" in model_type_name or "xgboost" in model_type_name:
+        model_onnx = onnxmltools.convert_lightgbm(
+            inner_model,
+            initial_types=initial_types,
+            zipmap=False,
+            target_opset=opset,
+        )
+    elif "xgb" in model_type_name or "xgboost" in model_type_name:
         import onnxmltools
         from onnxmltools.convert.common.data_types import FloatTensorType as OnnxMLFloatTensorType
 
         initial_types = [("input", OnnxMLFloatTensorType([None, n_features]))]
-        kwargs = {"initial_types": initial_types}
-        if target_opset is not None:
-            kwargs["target_opset"] = target_opset
-        onnx_model = onnxmltools.convert_xgboost(inner_model, **kwargs)
-        path.write_bytes(onnx_model.SerializeToString())
-        logger.info("XGBoost модель экспортирована в ONNX: %s", path)
-        return path
+        model_onnx = onnxmltools.convert_xgboost(
+            inner_model,
+            initial_types=initial_types,
+            target_opset=opset,
+        )
+    else:
+        model_onnx = skl2onnx.to_onnx(
+            inner_model,
+            X_sample[:1],
+            options={"zipmap": False},
+            target_opset={"": opset, "ai.onnx.ml": 3},
+        )
 
-    skl2onnx_kwargs: Dict[str, Any] = {"options": {"zipmap": False}}
-    if target_opset is not None:
-        skl2onnx_kwargs["target_opset"] = target_opset
-    onnx_model = skl2onnx.to_onnx(
-        inner_model,
-        X_sample[:1],
-        **skl2onnx_kwargs,
-    )
-    path.write_bytes(onnx_model.SerializeToString())
-    logger.info("Scikit-learn модель экспортирована в ONNX: %s", path)
+    model_onnx = _unify_classifier_outputs(model_onnx, classes=classes, derive_label_from_probs=is_lgbm)
+    prep_onnx = _build_preprocessor_onnx(pipeline, opset=opset)
+    full_onnx = _merge_preprocessor_and_model(prep_onnx, model_onnx)
+    path.write_bytes(full_onnx.SerializeToString())
+    logger.info("Pipeline (препроцессор + модель '%s') экспортирован в ONNX: %s", model_type_name, path)
     return path
+
+
+def _prepare_onnx_feed(
+    session: ort.InferenceSession,
+    pipeline: Pipeline,
+    batch_data: Union[np.ndarray, pd.DataFrame],
+) -> Dict[str, np.ndarray]:
+    """Формирует словарь входов ONNX Runtime для полного пайплайна (сырые входы) или AVO (трансформированный тензор)."""
+    inputs = session.get_inputs()
+    pipe_features = list(getattr(pipeline, "feature_names_in_", None) or [])
+
+    if isinstance(pipeline.model_, AVOClassifier) or (
+        len(inputs) == 1 and len(pipe_features) != 1
+    ):
+        X_trans = np.asarray(pipeline.transform(batch_data), dtype=np.float32)
+        return {inputs[0].name: X_trans}
+
+    df = pipeline.preprocessor_._prepare_input_df(batch_data)
+    missing_val = str(getattr(pipeline.preprocessor_, "missing_value", "отсутствует"))
+    if len(inputs) == len(pipe_features) and pipe_features:
+        pairs = list(zip(pipe_features, inputs))
+    else:
+        sanitized = {re.sub(r"[^A-Za-z0-9_]", "_", f): f for f in pipe_features}
+        pairs = [(sanitized.get(inp.name, inp.name), inp) for inp in inputs]
+
+    feed: Dict[str, np.ndarray] = {}
+    for feat_name, inp in pairs:
+        col_series = df[feat_name] if feat_name in df.columns else pd.Series([missing_val] * len(df))
+        if inp.type == "tensor(string)":
+            arr = col_series.where(col_series.notna(), "").astype(str).to_numpy(dtype=object).reshape(-1, 1)
+            feed[inp.name] = arr
+        else:
+            arr = pd.to_numeric(col_series, errors="coerce").to_numpy(dtype=np.float32).reshape(-1, 1)
+            feed[inp.name] = arr
+    return feed
+
+
+def _extract_onnx_outputs(outputs: List[Any], n_classes: int) -> Tuple[Optional[np.ndarray], Optional[np.ndarray]]:
+    """Извлекает (labels, probabilities) из выходов ONNX Runtime."""
+    if len(outputs) == 1:
+        probs = np.asarray(outputs[0], dtype=np.float32)
+        if probs.ndim == 1 and n_classes == 2:
+            probs = np.column_stack([1.0 - probs, probs])
+        return None, probs
+
+    labels = np.asarray(outputs[0])
+    second_out = outputs[1]
+    if isinstance(second_out, list) and len(second_out) > 0 and isinstance(second_out[0], dict):
+        classes = sorted(list(second_out[0].keys()))
+        probs = np.array([[row_dict[c] for c in classes] for row_dict in second_out], dtype=np.float32)
+    else:
+        probs = np.asarray(second_out, dtype=np.float32)
+    if probs.ndim == 1 and n_classes == 2:
+        probs = np.column_stack([1.0 - probs, probs])
+    return labels, probs
 
 
 def validate_onnx(
@@ -351,36 +654,19 @@ def validate_onnx(
     if not path.exists():
         raise FileNotFoundError(f"ONNX файл для валидации не найден: {path}")
 
-    # Трансформируем тестовый батч для ONNX инференса
-    X_onnx_input = np.asarray(pipeline.transform(test_batch), dtype=np.float32)
-
-    # Предсказания через Python-пайплайн
     py_probs = np.asarray(pipeline.predict_proba(test_batch), dtype=np.float32)
 
-    # Инференс в ONNX Runtime
     session = ort.InferenceSession(str(path))
-    input_name = session.get_inputs()[0].name
-    outputs = session.run(None, {input_name: X_onnx_input})
+    feed = _prepare_onnx_feed(session, pipeline, test_batch)
+    outputs = session.run(None, feed)
 
-    onnx_probs: Optional[np.ndarray] = None
-    if len(outputs) == 1:
-        onnx_probs = np.asarray(outputs[0], dtype=np.float32)
-    elif len(outputs) >= 2:
-        second_out = outputs[1]
-        if isinstance(second_out, list) and len(second_out) > 0 and isinstance(second_out[0], dict):
-            classes = sorted(list(second_out[0].keys()))
-            onnx_probs = np.array(
-                [[row_dict[c] for c in classes] for row_dict in second_out],
-                dtype=np.float32,
-            )
-        else:
-            onnx_probs = np.asarray(second_out, dtype=np.float32)
-
+    onnx_labels, onnx_probs = _extract_onnx_outputs(outputs, n_classes=py_probs.shape[1])
     if onnx_probs is None:
         raise RuntimeError("Не удалось извлечь массив вероятностей из выходов ONNX Runtime.")
 
-    if onnx_probs.ndim == 1 and py_probs.ndim == 2 and py_probs.shape[1] == 2:
-        onnx_probs = np.column_stack([1.0 - onnx_probs, onnx_probs])
+    if not isinstance(pipeline.model_, AVOClassifier) and onnx_labels is not None:
+        py_labels = np.asarray(pipeline.predict(test_batch)).ravel()
+        np.testing.assert_array_equal(py_labels, onnx_labels)
 
     max_diff = float(np.max(np.abs(py_probs - onnx_probs)))
     try:
@@ -424,6 +710,18 @@ def export_and_validate(
     return artifacts
 
 
+def _build_dummy_onnx_feed(session: ort.InferenceSession, batch_size: int = 5) -> Dict[str, np.ndarray]:
+    """Строит фиктивный входной словарь для автономной проверки ONNX-сессии."""
+    feed: Dict[str, np.ndarray] = {}
+    for inp in session.get_inputs():
+        if inp.type == "tensor(string)":
+            feed[inp.name] = np.full((batch_size, 1), "", dtype=object)
+        else:
+            dim = inp.shape[1] if len(inp.shape) > 1 and isinstance(inp.shape[1], int) else 10
+            feed[inp.name] = np.random.randn(batch_size, dim).astype(np.float32)
+    return feed
+
+
 def verify_onnx_file(
     onnx_path: Union[str, Path],
     dataset_path: Optional[Union[str, Path]] = None,
@@ -451,8 +749,6 @@ def verify_onnx_file(
         {"name": out.name, "shape": list(out.shape), "type": out.type}
         for out in session.get_outputs()
     ]
-
-    primary_input = session.get_inputs()[0]
 
     matched_joblib: Optional[Path] = None
     if joblib_path is not None:
@@ -488,19 +784,17 @@ def verify_onnx_file(
         pipe_features = getattr(loaded_pipe, "feature_names_in_", None)
         if pipe_features is not None and all(f in df_raw.columns for f in pipe_features):
             batch_raw = df_raw[pipe_features].iloc[:10]
-            X_test_onnx = np.asarray(loaded_pipe.transform(batch_raw), dtype=np.float32)
+            feed = _prepare_onnx_feed(session, loaded_pipe, batch_raw)
             batch_size = len(batch_raw)
         else:
-            expected_dim = primary_input.shape[1] if len(primary_input.shape) > 1 and isinstance(primary_input.shape[1], int) else 10
-            X_test_onnx = np.random.randn(5, expected_dim).astype(np.float32)
-            batch_size = len(X_test_onnx)
+            feed = _build_dummy_onnx_feed(session)
+            batch_size = 5
     else:
-        expected_dim = primary_input.shape[1] if len(primary_input.shape) > 1 and isinstance(primary_input.shape[1], int) else 10
-        X_test_onnx = np.random.randn(5, expected_dim).astype(np.float32)
-        batch_size = len(X_test_onnx)
+        feed = _build_dummy_onnx_feed(session)
+        batch_size = 5
 
     t0 = time.perf_counter()
-    outputs = session.run(None, {primary_input.name: X_test_onnx})
+    outputs = session.run(None, feed)
     latency_ms = (time.perf_counter() - t0) * 1000.0
 
     diff: Optional[float] = None
@@ -508,21 +802,8 @@ def verify_onnx_file(
 
     if loaded_pipe is not None and batch_raw is not None:
         py_probs = np.asarray(loaded_pipe.predict_proba(batch_raw), dtype=np.float32)
-
-        onnx_probs: Optional[np.ndarray] = None
-        if len(outputs) == 1:
-            onnx_probs = np.asarray(outputs[0], dtype=np.float32)
-        elif len(outputs) >= 2:
-            sec = outputs[1]
-            if isinstance(sec, list) and len(sec) > 0 and isinstance(sec[0], dict):
-                classes = sorted(list(sec[0].keys()))
-                onnx_probs = np.array([[d[c] for c in classes] for d in sec], dtype=np.float32)
-            else:
-                onnx_probs = np.asarray(sec, dtype=np.float32)
-
+        _, onnx_probs = _extract_onnx_outputs(outputs, n_classes=py_probs.shape[1])
         if onnx_probs is not None:
-            if onnx_probs.ndim == 1 and py_probs.ndim == 2 and py_probs.shape[1] == 2:
-                onnx_probs = np.column_stack([1.0 - onnx_probs, onnx_probs])
             diff = float(np.max(np.abs(py_probs - onnx_probs)))
             is_equivalent = bool(diff <= atol)
 

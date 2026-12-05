@@ -79,6 +79,38 @@ def test_onnx_export_and_validation(
 
         rep = verify_onnx_file(onnx_file, joblib_path=joblib_file)
         assert rep["status"] == "OK"
+        if model_name != "avo":
+            assert len(rep["inputs"]) == X_test.shape[1]
+            assert [o["name"] for o in rep["outputs"]] == ["label", "probabilities"]
+            assert [o["type"] for o in rep["outputs"]] == ["tensor(int64)", "tensor(float)"]
+
+
+def test_onnx_export_handles_missing_aliases() -> None:
+    np.random.seed(12)
+    X_train = pd.DataFrame({
+        "cat": ["A", "B", "MISSING", "A", "B", "MISSING"] * 5,
+        "ord": ["low", "high", "MISSING", "low", "high", "MISSING"] * 5,
+        "num": np.linspace(0.0, 1.0, 30, dtype=np.float32),
+    })
+    y_train = np.tile([0, 1, 2], 10)
+    X_test = pd.DataFrame({
+        "cat": ["A", "MISSING", "", np.nan, "unknown"],
+        "ord": ["low", "MISSING", "отсутствует", None, "high"],
+        "num": np.array([0.2, 0.5, 0.8, 0.1, 0.9], dtype=np.float32),
+    })
+    schema = {
+        "features": {
+            "cat": {"type": "categorical", "categories": ["A", "B", "MISSING"]},
+            "ord": {"type": "ordinal", "categories": ["low", "high", "MISSING"]},
+            "num": {"type": "numeric"},
+        }
+    }
+    for model_name in ("logreg", "catboost"):
+        pipe = create_pipeline(model=model_name, schema=schema)
+        pipe.fit(X_train, y_train)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            onnx_file = Path(tmpdir) / f"{model_name}_missing.onnx"
+            export_and_validate(pipe, X_test, onnx_path=onnx_file, atol=1e-5)
 
 
 def test_kan_onnx_multilayer_multiclass_and_reload() -> None:
