@@ -11,7 +11,7 @@ import pytest
 import yaml
 from sklearn.model_selection import KFold, StratifiedKFold
 
-from src.tuning.tuner import HyperparameterTuner, tune_model
+from app.domain.tuning.tuner import HyperparameterTuner, tune_model
 
 
 @pytest.fixture

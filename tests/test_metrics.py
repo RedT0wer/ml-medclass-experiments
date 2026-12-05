@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from src.metrics.registry import (
+from app.domain.metrics.registry import (
     METRICS_REGISTRY,
     calculate_metrics,
     list_metrics,

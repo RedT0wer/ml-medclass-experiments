@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.export.exporter import (
+from app.domain.export.exporter import (
     export_and_validate,
     export_joblib,
     export_onnx,

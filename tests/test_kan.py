@@ -9,8 +9,8 @@ import joblib
 import numpy as np
 import pytest
 
-from src.models.kan import KANClassifier
-from src.models.registry import get_model, list_models
+from app.domain.models.kan import KANClassifier
+from app.domain.models.registry import get_model, list_models
 from app.domain.pipeline import create_pipeline
 
 

@@ -10,7 +10,7 @@ import pytest
 import yaml
 from sklearn.model_selection import KFold, StratifiedKFold, StratifiedShuffleSplit
 
-from src.validators.registry import (
+from app.domain.validators.registry import (
     VALIDATORS_REGISTRY,
     get_default_params,
     get_default_validator_name,

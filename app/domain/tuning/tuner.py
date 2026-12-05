@@ -243,7 +243,7 @@ def prepare_features(
     preprocessor: Optional[BasePreprocessor] = None,
 ) -> tuple[np.ndarray, BasePreprocessor]:
     """Предобрабатывает признаки с помощью препроцессора."""
-    from src.preprocessors.registry import get_preprocessor
+    from app.domain.preprocessors.registry import get_preprocessor
 
     prep = preprocessor or get_preprocessor("scaled_onehot")
     if not hasattr(prep, "feature_names_out_"):

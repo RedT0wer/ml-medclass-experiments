@@ -474,12 +474,12 @@ def verify_onnx_file(
     # Загружаем тестовые данные
     df_raw: Optional[pd.DataFrame] = None
     if dataset_path is not None and Path(dataset_path).exists():
-        from src.dataset.loader import load_dataset
+        from app.domain.dataset.loader import load_dataset
         df_raw, _, _ = load_dataset(dataset_path)
     else:
         for cand in [Path("data/processed/dataset.parquet"), Path("data/processed/dataset.csv")]:
             if cand.exists():
-                from src.dataset.loader import load_dataset
+                from app.domain.dataset.loader import load_dataset
                 df_raw, _, _ = load_dataset(cand)
                 break
 

@@ -10,14 +10,14 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.dataset.dataset_builder import (
+from app.domain.dataset.dataset_builder import (
     DEFAULT_MISSING_VALUE,
     DatasetBuilder,
     MissingValueConfig,
     save_dataset_from_df,
     save_dataset_from_dataframe,
 )
-from src.dataset.loader import load_dataset, load_schema
+from app.domain.dataset.loader import load_dataset, load_schema
 from app.domain.pipeline import create_pipeline
 
 

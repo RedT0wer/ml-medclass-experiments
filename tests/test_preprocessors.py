@@ -6,9 +6,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.preprocessors.booster import BoosterPreprocessor
-from src.preprocessors.onehot import OneHotPreprocessor
-from src.preprocessors.registry import (
+from app.domain.preprocessors.booster import BoosterPreprocessor
+from app.domain.preprocessors.onehot import OneHotPreprocessor
+from app.domain.preprocessors.registry import (
     create_preprocessor,
     get_default_preprocessor_for_model,
     get_preprocessor,

@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 import yaml
 
-from src.models.registry import (
+from app.domain.models.registry import (
     MODELS_REGISTRY,
     get_default_params,
     get_model,
