@@ -393,7 +393,7 @@ class Pipeline(BaseEstimator, ClassifierMixin):
         path.parent.mkdir(parents=True, exist_ok=True)
         joblib.dump(self, path)
         if save_meta:
-            target_meta = Path(meta_path) if meta_path is not None else path.with_suffix(".meta.json")
+            target_meta = Path(meta_path) if meta_path is not None else path.with_name("meta.json")
             target_meta.parent.mkdir(parents=True, exist_ok=True)
             target_meta.write_text(
                 json.dumps(self.get_meta(), indent=2, ensure_ascii=False),

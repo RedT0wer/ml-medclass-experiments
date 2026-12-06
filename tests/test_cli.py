@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -154,20 +155,21 @@ def test_cli_benchmark_unknown_validator_raises(temp_dataset_csv: str) -> None:
 @pytest.mark.parametrize("model_name", ["logreg", "kan", "avo"])
 def test_cli_train_and_verify(model_name: str, temp_dataset_csv: str) -> None:
     with tempfile.TemporaryDirectory() as tmpdir:
-        onnx_path = Path(tmpdir) / "pipeline.onnx"
-        joblib_path = Path(tmpdir) / "pipeline.joblib"
+        out_dir = Path(tmpdir)
+        onnx_path = out_dir / f"{model_name}.onnx"
+        joblib_path = out_dir / f"{model_name}.joblib"
         argv = [
             "train",
             "--model", model_name,
             "--dataset", temp_dataset_csv,
-            "--export-onnx", str(onnx_path),
-            "--export-joblib", str(joblib_path),
+            "--output", str(out_dir),
+            "--onnx",
         ]
         main(argv)
 
         assert onnx_path.exists()
         assert joblib_path.exists()
-        meta_path = Path(tmpdir) / "pipeline.meta.json"
+        meta_path = out_dir / "meta.json"
         assert meta_path.exists()
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
         assert meta["output"]["classes"] == [0, 1]
@@ -190,6 +192,43 @@ def test_cli_train_and_verify(model_name: str, temp_dataset_csv: str) -> None:
         main(verify_argv)
 
 
+def test_cli_train_defaults_and_flags(temp_dataset_csv: str) -> None:
+    results_root = Path("_results")
+    before = {p.name for p in results_root.glob("logreg_*")} if results_root.exists() else set()
+    created_dir: Path | None = None
+    try:
+        main([
+            "train",
+            "--model", "logreg",
+            "--dataset", temp_dataset_csv,
+        ])
+        after = {p.name for p in results_root.glob("logreg_*")}
+        new_dirs = after - before
+        assert len(new_dirs) == 1
+        created_dir = results_root / next(iter(new_dirs))
+        assert (created_dir / "meta.json").exists()
+        assert (created_dir / "logreg.joblib").exists()
+        assert not (created_dir / "logreg.onnx").exists()
+    finally:
+        if created_dir is not None and created_dir.exists():
+            shutil.rmtree(created_dir, ignore_errors=True)
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        custom_dir = Path(tmpdir) / "onnx_only"
+        main([
+            "train",
+            "--model", "logreg",
+            "--dataset", temp_dataset_csv,
+            "--output", str(custom_dir),
+            "--no-meta",
+            "--no-joblib",
+            "--onnx",
+        ])
+        assert not (custom_dir / "meta.json").exists()
+        assert not (custom_dir / "logreg.joblib").exists()
+        assert (custom_dir / "logreg.onnx").exists()
+
+
 def test_cli_train_collects_class_names_from_target_column() -> None:
     df = pd.DataFrame({
         "f1": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] * 4,
@@ -199,16 +238,16 @@ def test_cli_train_collects_class_names_from_target_column() -> None:
     with tempfile.TemporaryDirectory() as tmpdir:
         csv_path = Path(tmpdir) / "dataset.csv"
         df.to_csv(csv_path, sep=";", index=False)
-        onnx_path = Path(tmpdir) / "model.onnx"
-        joblib_path = Path(tmpdir) / "model.joblib"
+        out_dir = Path(tmpdir) / "out"
         main([
             "train",
             "--model", "logreg",
             "--dataset", str(csv_path),
-            "--export-onnx", str(onnx_path),
-            "--export-joblib", str(joblib_path),
+            "--output", str(out_dir),
         ])
-        meta = json.loads((Path(tmpdir) / "model.meta.json").read_text(encoding="utf-8"))
+        assert (out_dir / "logreg.joblib").exists()
+        assert not (out_dir / "logreg.onnx").exists()
+        meta = json.loads((out_dir / "meta.json").read_text(encoding="utf-8"))
         assert meta["output"]["classes"] == [0, 1, 2]
         assert meta["output"]["class_names"] == sorted([
             "острый панкреатит",
@@ -219,7 +258,8 @@ def test_cli_train_collects_class_names_from_target_column() -> None:
 
 def test_cli_train_with_model_params(temp_dataset_csv: str) -> None:
     with tempfile.TemporaryDirectory() as tmpdir:
-        joblib_path = Path(tmpdir) / "pipeline.joblib"
+        out_dir = Path(tmpdir) / "out"
+        joblib_path = out_dir / "logreg.joblib"
         custom_yaml = Path(tmpdir) / "custom_models.yaml"
         with open(custom_yaml, "w", encoding="utf-8") as f:
             yaml.safe_dump({"logreg": {"C": 0.25, "max_iter": 450}}, f)
@@ -229,7 +269,7 @@ def test_cli_train_with_model_params(temp_dataset_csv: str) -> None:
             "--model", "logreg",
             "--dataset", temp_dataset_csv,
             "--model-params", str(custom_yaml),
-            "--export-joblib", str(joblib_path),
+            "--output", str(out_dir),
         ]
         main(argv)
 
@@ -241,7 +281,8 @@ def test_cli_train_with_model_params(temp_dataset_csv: str) -> None:
 
 def test_cli_train_with_model_params_underscore(temp_dataset_csv: str) -> None:
     with tempfile.TemporaryDirectory() as tmpdir:
-        joblib_path = Path(tmpdir) / "pipeline.joblib"
+        out_dir = Path(tmpdir) / "out"
+        joblib_path = out_dir / "logreg.joblib"
         custom_yaml = Path(tmpdir) / "custom_models.yaml"
         with open(custom_yaml, "w", encoding="utf-8") as f:
             yaml.safe_dump({"logreg": {"C": 0.35, "max_iter": 550}}, f)
@@ -251,7 +292,7 @@ def test_cli_train_with_model_params_underscore(temp_dataset_csv: str) -> None:
             "--model", "logreg",
             "--dataset", temp_dataset_csv,
             "--model_params", str(custom_yaml),
-            "--export-joblib", str(joblib_path),
+            "--output", str(out_dir),
         ]
         main(argv)
 

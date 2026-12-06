@@ -217,16 +217,42 @@ def test_export_meta_returned_for_joblib_and_onnx_separately(
     with tempfile.TemporaryDirectory() as tmpdir:
         j_res = export_joblib(pipe, Path(tmpdir) / "only_job.joblib")
         assert j_res["path"].exists()
-        assert j_res["meta_path"].name == "only_job.meta.json"
+        assert j_res["meta_path"].name == "meta.json"
         assert j_res["meta_path"].exists()
         assert j_res["meta"]["output"]["class_names"] == ["отёчный панкреатит", "панкреонекроз"]
 
-        explicit_meta = Path(tmpdir) / "meta.json"
+        explicit_meta = Path(tmpdir) / "custom_meta.json"
         o_res = export_onnx(pipe, Path(tmpdir) / "only_onnx.onnx", sample_input=X_test, meta_path=explicit_meta)
         assert o_res["path"].exists()
         assert o_res["meta_path"] == explicit_meta
         assert explicit_meta.exists()
         assert o_res["meta"] == json.loads(explicit_meta.read_text(encoding="utf-8"))
+
+
+def test_export_and_validate_optional_flags(
+    train_and_test_data: tuple[pd.DataFrame, np.ndarray, pd.DataFrame, np.ndarray],
+) -> None:
+    X_train, y_train, X_test, _ = train_and_test_data
+    pipe = create_pipeline(model="logreg")
+    pipe.fit(X_train, y_train)
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        out_dir = Path(tmpdir) / "run_1"
+        artifacts = export_and_validate(
+            pipeline=pipe,
+            test_batch=X_test,
+            output_dir=out_dir,
+            save_meta=False,
+            save_joblib=False,
+            save_onnx=True,
+        )
+        assert "joblib" not in artifacts
+        assert "meta_path" not in artifacts
+        assert not (out_dir / "meta.json").exists()
+        assert not (out_dir / "logreg.joblib").exists()
+        assert artifacts["onnx"] == out_dir / "logreg.onnx"
+        assert artifacts["onnx"].exists()
+        assert "output" in artifacts["meta"]
 
 
 def test_export_rejects_non_pipeline() -> None:

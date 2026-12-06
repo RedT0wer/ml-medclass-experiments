@@ -56,10 +56,10 @@ CHEATSHEET = """
 Примеры использования:
   python cli.py list
   python cli.py prep-data --output data/processed/dataset.parquet
-  python cli.py train --model catboost --export-onnx _results/catboost.onnx --export-joblib _results/catboost.joblib
+  python cli.py train --model catboost --onnx
   python cli.py benchmark --models catboost xgboost logreg --validator stratified_kfold
   python cli.py tune --model catboost --validator stratified_kfold
-  python cli.py verify-onnx --onnx _results/catboost.onnx --joblib _results/catboost.joblib
+  python cli.py verify-onnx --onnx _results/<model_id>/catboost.onnx --joblib _results/<model_id>/catboost.joblib
 """
 
 
@@ -98,7 +98,7 @@ def setup_cli_parser() -> argparse.ArgumentParser:
     # 3. train
     train_parser = subparsers.add_parser(
         "train",
-        help="Обучение Pipeline с экспортом в ONNX и Joblib",
+        help="Обучение Pipeline с сохранением meta.json, Joblib и ONNX",
     )
     train_parser.add_argument("--model", type=str, default="catboost",
                               choices=list_models(), help="Имя модели")
@@ -107,10 +107,17 @@ def setup_cli_parser() -> argparse.ArgumentParser:
                               help="Имя препроцессора (по умолчанию из configs/preprocessors.yaml)")
     train_parser.add_argument("--dataset", type=str, default=default_dataset,
                               help="Путь к датасету")
-    train_parser.add_argument("--export-onnx", type=str, default=None,
-                              help="Путь для экспорта в ONNX (по умолчанию: _results/<model>.onnx)")
-    train_parser.add_argument("--export-joblib", type=str, default=None,
-                              help="Путь для экспорта всего Pipeline в Joblib (по умолчанию: _results/<model>.joblib)")
+    train_parser.add_argument("--output", "--output-dir", dest="output_dir", type=str, default=None,
+                              help="Каталог сохранения результатов (по умолчанию: _results/<model_id>/)")
+    train_parser.add_argument("--meta", "--save-meta", dest="save_meta",
+                              action=argparse.BooleanOptionalAction, default=True,
+                              help="Сохранять meta.json (по умолчанию: True)")
+    train_parser.add_argument("--joblib", "--save-joblib", dest="save_joblib",
+                              action=argparse.BooleanOptionalAction, default=True,
+                              help="Сохранять <model_name>.joblib (по умолчанию: True)")
+    train_parser.add_argument("--onnx", "--save-onnx", dest="save_onnx",
+                              action=argparse.BooleanOptionalAction, default=False,
+                              help="Сохранять <model_name>.onnx (по умолчанию: False)")
     train_parser.add_argument("--model-params", "--model_params", "--params-file",
                               dest="model_params", type=str, default="configs/models.yaml",
                               help="Путь к YAML/JSON файлу параметров моделей")
@@ -216,8 +223,10 @@ def handle_train(service: TrainingService, args: argparse.Namespace) -> None:
         model=args.model,
         dataset_path=args.dataset,
         preprocessor=args.preprocessor,
-        export_onnx=args.export_onnx,
-        export_joblib=args.export_joblib,
+        output_dir=args.output_dir,
+        save_meta=args.save_meta,
+        save_joblib=args.save_joblib,
+        save_onnx=args.save_onnx,
         model_params_path=args.model_params,
         validator=args.validator,
         random_state=args.random_state,
@@ -240,12 +249,13 @@ def handle_train(service: TrainingService, args: argparse.Namespace) -> None:
 
     artifacts = result["artifacts"]
     print(f"\n[OK] Экспорт завершен ({result['total_time']:.2f}s):")
-    print(f"  Joblib: {artifacts['joblib']}")
-    print(f"  ONNX:   {artifacts['onnx']} [ONNX Runtime: OK]")
-    if "meta_path" in artifacts:
-        print(f"  Meta:   {artifacts['meta_path']}\n")
-    else:
-        print()
+    if "joblib" in artifacts:
+        print(f"  Joblib: {artifacts['joblib']}")
+    if "onnx" in artifacts:
+        print(f"  ONNX:   {artifacts['onnx']} [ONNX Runtime: OK]")
+    if artifacts.get("meta_path"):
+        print(f"  Meta:   {artifacts['meta_path']}")
+    print()
 
 
 def handle_benchmark(service: BenchmarkService, args: argparse.Namespace) -> None:

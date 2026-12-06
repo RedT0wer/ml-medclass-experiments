@@ -49,7 +49,7 @@ def _save_meta_file(
 ) -> Tuple[Path, Dict[str, Any]]:
     """Формирует и сохраняет meta.json рядом с артефактом или по явному meta_path."""
     meta = pipeline.get_meta()
-    target_meta = Path(meta_path) if meta_path is not None else artifact_path.with_suffix(".meta.json")
+    target_meta = Path(meta_path) if meta_path is not None else artifact_path.with_name("meta.json")
     target_meta.parent.mkdir(parents=True, exist_ok=True)
     target_meta.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
     return target_meta, meta
@@ -59,14 +59,19 @@ def export_joblib(
     pipeline: Pipeline,
     filepath: Union[str, Path],
     meta_path: Optional[Union[str, Path]] = None,
+    save_meta: bool = True,
 ) -> Dict[str, Any]:
     """
     Экспортирует пайплайн в формат Joblib и возвращает словарь с путями и meta.json.
     """
     if not isinstance(pipeline, Pipeline):
         raise TypeError(f"export_joblib ожидает Pipeline, получен {type(pipeline).__name__}")
-    path = pipeline.save(filepath, meta_path=meta_path, save_meta=True)
-    target_meta = Path(meta_path) if meta_path is not None else path.with_suffix(".meta.json")
+    path = pipeline.save(filepath, meta_path=meta_path, save_meta=save_meta)
+    target_meta = (
+        (Path(meta_path) if meta_path is not None else path.with_name("meta.json"))
+        if save_meta
+        else None
+    )
     return {"path": path, "meta_path": target_meta, "meta": pipeline.get_meta()}
 
 
@@ -528,9 +533,10 @@ def export_onnx(
     sample_input: Union[np.ndarray, pd.DataFrame],
     target_opset: Optional[int] = None,
     meta_path: Optional[Union[str, Path]] = None,
+    save_meta: bool = True,
 ) -> Dict[str, Any]:
     """
-    Конвертирует полный Pipeline (препроцессор + модель) в формат ONNX и сохраняет meta.json.
+    Конвертирует полный Pipeline (препроцессор + модель) в формат ONNX и опционально сохраняет meta.json.
     Для AVOClassifier сохраняется отдельный путь экспорта по трансформированным признакам.
     """
     if not isinstance(pipeline, Pipeline):
@@ -551,7 +557,10 @@ def export_onnx(
 
     if isinstance(inner_model, AVOClassifier):
         _export_avo_onnx(inner_model, path, n_features=n_features, target_opset=target_opset)
-        target_meta, meta = _save_meta_file(pipeline, path, meta_path=meta_path)
+        if save_meta:
+            target_meta, meta = _save_meta_file(pipeline, path, meta_path=meta_path)
+        else:
+            target_meta, meta = None, pipeline.get_meta()
         return {"path": path, "meta_path": target_meta, "meta": meta}
 
     classes = list(getattr(pipeline, "classes_", getattr(inner_model, "classes_", [])))
@@ -602,7 +611,10 @@ def export_onnx(
     full_onnx = _merge_preprocessor_and_model(prep_onnx, model_onnx)
     path.write_bytes(full_onnx.SerializeToString())
     logger.info("Pipeline (препроцессор + модель '%s') экспортирован в ONNX: %s", model_type_name, path)
-    target_meta, meta = _save_meta_file(pipeline, path, meta_path=meta_path)
+    if save_meta:
+        target_meta, meta = _save_meta_file(pipeline, path, meta_path=meta_path)
+    else:
+        target_meta, meta = None, pipeline.get_meta()
     return {"path": path, "meta_path": target_meta, "meta": meta}
 
 
@@ -714,28 +726,55 @@ def export_and_validate(
     onnx_path: Optional[Union[str, Path]] = None,
     joblib_path: Optional[Union[str, Path]] = None,
     meta_path: Optional[Union[str, Path]] = None,
+    output_dir: Optional[Union[str, Path]] = None,
+    save_meta: bool = True,
+    save_joblib: Optional[bool] = None,
+    save_onnx: Optional[bool] = None,
     atol: float = 1e-5,
 ) -> Dict[str, Any]:
     """
-    Экспортирует пайплайн в Joblib и/или ONNX, сохраняет meta.json и валидирует ONNX Runtime.
+    Экспортирует пайплайн в Joblib и/или ONNX, опционально сохраняет meta.json и валидирует ONNX Runtime.
     """
     if not isinstance(pipeline, Pipeline):
         raise TypeError(f"export_and_validate ожидает Pipeline, получен {type(pipeline).__name__}")
 
-    artifacts: Dict[str, Any] = {}
+    model_name = getattr(
+        pipeline,
+        "model_name_",
+        pipeline.model if isinstance(pipeline.model, str) else type(pipeline.model_).__name__.lower(),
+    )
+    model_id = getattr(pipeline, "model_id_", model_name)
+    base_dir = Path(output_dir) if output_dir is not None else Path("_results") / model_id
 
-    if joblib_path is not None:
-        j_res = export_joblib(pipeline, joblib_path, meta_path=meta_path)
+    do_joblib = (joblib_path is not None) if save_joblib is None else save_joblib
+    do_onnx = (onnx_path is not None) if save_onnx is None else save_onnx
+
+    resolved_joblib = Path(joblib_path) if joblib_path is not None else (base_dir / f"{model_name}.joblib")
+    resolved_onnx = Path(onnx_path) if onnx_path is not None else (base_dir / f"{model_name}.onnx")
+
+    artifacts: Dict[str, Any] = {"meta": pipeline.get_meta()}
+
+    if do_joblib:
+        j_res = export_joblib(pipeline, resolved_joblib, save_meta=False)
         artifacts["joblib"] = j_res["path"]
-        artifacts["meta_path"] = j_res["meta_path"]
-        artifacts["meta"] = j_res["meta"]
 
-    if onnx_path is not None:
-        o_res = export_onnx(pipeline, onnx_path, sample_input=test_batch, meta_path=meta_path)
+    if do_onnx:
+        o_res = export_onnx(pipeline, resolved_onnx, sample_input=test_batch, save_meta=False)
         validate_onnx(o_res["path"], pipeline, test_batch, atol=atol)
         artifacts["onnx"] = o_res["path"]
-        artifacts["meta_path"] = o_res["meta_path"]
-        artifacts["meta"] = o_res["meta"]
+
+    if save_meta:
+        if meta_path is not None:
+            target_meta = Path(meta_path)
+        elif do_onnx:
+            target_meta = resolved_onnx.with_name("meta.json")
+        elif do_joblib:
+            target_meta = resolved_joblib.with_name("meta.json")
+        else:
+            target_meta = base_dir / "meta.json"
+        saved_meta_path, meta = _save_meta_file(pipeline, target_meta, meta_path=target_meta)
+        artifacts["meta_path"] = saved_meta_path
+        artifacts["meta"] = meta
 
     return artifacts
 

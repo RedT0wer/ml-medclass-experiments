@@ -22,11 +22,13 @@ class TrainingService:
         self,
         model: str,
         dataset_path: str,
-        preprocessor: Optional[str],
-        export_onnx: Optional[str],
-        export_joblib: Optional[str],
-        model_params_path: Optional[str],
-        validator: Optional[str],
+        preprocessor: Optional[str] = None,
+        output_dir: Optional[str] = None,
+        save_meta: bool = True,
+        save_joblib: bool = True,
+        save_onnx: bool = False,
+        model_params_path: Optional[str] = None,
+        validator: Optional[str] = None,
         random_state: int = 42,
     ) -> Dict[str, Any]:
         t0 = time.perf_counter()
@@ -65,15 +67,16 @@ class TrainingService:
                 "val_std": cv_res[f"val_{m}_std"],
             })
 
-        onnx_target = export_onnx or f"_results/{model}.onnx"
-        joblib_target = export_joblib or f"_results/{model}.joblib"
+        target_dir = output_dir or f"_results/{pipeline.model_id_}"
 
-        self.logger.info("Экспорт Pipeline в Joblib и ONNX...")
+        self.logger.info("Сохранение артефактов Pipeline в %s...", target_dir)
         artifacts = export_and_validate(
             pipeline=pipeline,
             test_batch=X,
-            onnx_path=onnx_target,
-            joblib_path=joblib_target,
+            output_dir=target_dir,
+            save_meta=save_meta,
+            save_joblib=save_joblib,
+            save_onnx=save_onnx,
             atol=1e-5,
         )
 

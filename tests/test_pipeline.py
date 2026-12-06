@@ -102,7 +102,7 @@ def test_pipeline_save_and_load(synthetic_data: tuple[pd.DataFrame, np.ndarray])
         joblib_path = Path(tmpdir) / "pipeline.joblib"
         saved_path = pipe.save(joblib_path)
         assert saved_path.exists()
-        meta_path = Path(tmpdir) / "pipeline.meta.json"
+        meta_path = Path(tmpdir) / "meta.json"
         assert meta_path.exists()
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
         assert meta == pipe.get_meta()
